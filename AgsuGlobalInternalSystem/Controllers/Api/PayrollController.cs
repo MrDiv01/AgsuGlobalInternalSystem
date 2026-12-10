@@ -9,8 +9,8 @@ namespace AgsuGlobalInternalSystem.Controllers.Api;
 [Route("api/payroll")]
 public class PayrollController(AppDbContext db) : FactoryApiController(db)
 {
-    public record AssignDto(int EmployeeId, int Year, int Month, string Mode, decimal SalaryAzn, int WorkedDays, bool HasAdvance, decimal AdvanceAzn);
-    public record PayDto(int EmployeeId, DateTime PaidAt, decimal CashAzn, string? ProductName, decimal ProductQty, decimal ProductUnitAzn, string? Note);
+    public record AssignDto(int EmployeeId, string Mode, decimal SalaryAzn, int WorkedDays, bool HasAdvance, decimal AdvanceAzn, int Year = 0, int Month = 0);
+    public record PayDto(int EmployeeId, DateTime PaidAt, decimal CashAzn, string? ProductName, decimal ProductQty, decimal ProductUnitAzn, string? Note, bool IsAdvance, bool IsNewMonth = false);
     public record DeductDto(int EmployeeId, DateTime AppliedAt, decimal AmountAzn, string Note);
 
     [HttpGet]
@@ -35,19 +35,11 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
             deds = deds.Where(d => d.AppliedAt.Date <= to.Value.Date).ToList();
         }
 
-        var now = DateTime.Now;
         var rows = emps.Where(e => ids.Contains(e.Id)).Select(e =>
         {
-            var a = assigns.Where(x => x.EmployeeId == e.Id).OrderByDescending(x => x.Year).ThenByDescending(x => x.Month).FirstOrDefault()
-                    ?? assigns.FirstOrDefault(x => x.EmployeeId == e.Id && x.Year == now.Year && x.Month == now.Month);
-            var p = pays.Where(x => x.EmployeeId == e.Id).ToList();
-            var d = deds.Where(x => x.EmployeeId == e.Id).ToList();
-            var snap = LedgerCalculator.Payroll(
-                a?.AssignedQepik ?? 0,
-                a?.AdvanceQepik ?? 0,
-                d.Sum(x => x.AmountQepik),
-                p.Sum(x => x.CashQepik),
-                p.Sum(x => x.InKindQepik));
+            var a = assigns.Where(x => x.EmployeeId == e.Id).OrderByDescending(x => x.Year).ThenByDescending(x => x.Month).FirstOrDefault();
+            var fig = PeriodFigures(a, pays.Where(x => x.EmployeeId == e.Id), deds.Where(x => x.EmployeeId == e.Id));
+            var snap = fig.Snap;
             return new
             {
                 employeeId = e.Id,
@@ -56,22 +48,34 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
                 year = a?.Year,
                 month = a?.Month,
                 assignedAzn = Money.FromQepik(snap.AssignedQepik).ToAznString(),
-                advanceAzn = Money.FromQepik(snap.AdvanceQepik).ToAznString(),
+                advanceAzn = Money.FromQepik(fig.PayAdv + fig.LegacyAdv).ToAznString(),
                 deductionsAzn = Money.FromQepik(snap.DeductionsQepik).ToAznString(),
-                cashAzn = Money.FromQepik(snap.CashPaidQepik).ToAznString(),
-                inKindAzn = Money.FromQepik(snap.InKindQepik).ToAznString(),
+                cashAzn = Money.FromQepik(fig.PayCash).ToAznString(),
+                inKindAzn = Money.FromQepik(fig.KindAll).ToAznString(),
                 paidAzn = Money.FromQepik(snap.PaidQepik).ToAznString(),
                 netAzn = Money.FromQepik(snap.NetQepik).ToAznString(),
                 remainingAzn = Money.FromQepik(snap.RemainingQepik).ToAznString(),
                 assignedQepik = snap.AssignedQepik,
-                remainingQepik = snap.RemainingQepik
+                remainingQepik = snap.RemainingQepik,
+                hasAssignment = a is not null,
+                assignmentId = a?.Id,
+                workedDays = a?.WorkedDays ?? 0,
+                salaryAzn = Money.FromQepik(a is null ? 0 : a.Mode == PayMode.Daily ? a.DailyRateQepik : a.AssignedQepik).ToAznString(),
+                periodStart = a is null ? null : a.PeriodStart.ToString("yyyy-MM-dd")
             };
         }).ToList();
 
+        var cashQ = pays.Where(p => !p.IsAdvance).Sum(p => p.CashQepik);
+        var advQ = pays.Where(p => p.IsAdvance).Sum(p => p.CashQepik)
+                   + assigns.Where(a => ids.Contains(a.EmployeeId)).Sum(a => a.AdvanceQepik);
+        var kindQ = pays.Sum(p => p.InKindQepik);
         var totals = new
         {
             assignedAzn = Money.FromQepik(rows.Sum(r => r.assignedQepik)).ToAznString(),
-            paidAzn = Money.FromQepik(pays.Sum(p => p.CashQepik + p.InKindQepik) + assigns.Where(a => ids.Contains(a.EmployeeId)).Sum(a => a.AdvanceQepik)).ToAznString(),
+            cashAzn = Money.FromQepik(cashQ).ToAznString(),
+            advanceAzn = Money.FromQepik(advQ).ToAznString(),
+            inKindAzn = Money.FromQepik(kindQ).ToAznString(),
+            paidAzn = Money.FromQepik(cashQ + advQ + kindQ).ToAznString(),
             deductionsAzn = Money.FromQepik(deds.Sum(d => d.AmountQepik)).ToAznString()
         };
         return Ok(new { rows, totals });
@@ -89,13 +93,32 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         var deds = await Db.SalaryDeductions.Where(d => d.EmployeeId == employeeId && d.FactoryId == fid)
             .OrderByDescending(d => d.AppliedAt).ToListAsync();
 
+        var latest = assigns.FirstOrDefault();
+        var fig = PeriodFigures(latest, pays, deds);
+        var snap = fig.Snap;
+
         return Ok(new
         {
             employee = new { e.Id, fullName = $"{e.LastName} {e.FirstName} {e.FatherName}" },
+            summary = new
+            {
+                assignedAzn = Money.FromQepik(snap.AssignedQepik).ToAznString(),
+                cashAzn = Money.FromQepik(fig.PayCash).ToAznString(),
+                advanceAzn = Money.FromQepik(fig.PayAdv + fig.LegacyAdv).ToAznString(),
+                inKindAzn = Money.FromQepik(snap.InKindQepik).ToAznString(),
+                paidAzn = Money.FromQepik(snap.PaidQepik).ToAznString(),
+                deductionsAzn = Money.FromQepik(snap.DeductionsQepik).ToAznString(),
+                remainingAzn = Money.FromQepik(snap.RemainingQepik).ToAznString(),
+                remainingQepik = snap.RemainingQepik,
+                periodStart = latest is null ? null : latest.PeriodStart.ToString("yyyy-MM-dd")
+            },
             assignments = assigns.Select(a => new
             {
                 a.Id, a.Year, a.Month, mode = a.Mode.ToString(),
+                a.WorkedDays,
                 assignedAzn = Money.FromQepik(a.AssignedQepik).ToAznString(),
+                salaryAzn = Money.FromQepik(a.AssignedQepik).ToAznString(),
+                dailyRateAzn = Money.FromQepik(a.DailyRateQepik).ToAznString(),
                 hasAdvance = a.HasAdvance,
                 advanceAzn = Money.FromQepik(a.AdvanceQepik).ToAznString()
             }),
@@ -106,7 +129,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
                 p.ProductName, productQty = p.ProductQty,
                 productUnitAzn = Money.FromQepik(p.ProductUnitQepik).ToAznString(),
                 inKindAzn = Money.FromQepik(p.InKindQepik).ToAznString(),
-                p.Note
+                p.Note,
+                isAdvance = p.IsAdvance
             }),
             deductions = deds.Select(d => new
             {
@@ -122,38 +146,56 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
     {
         if (!await Db.Employees.AnyAsync(e => e.Id == dto.EmployeeId && e.FactoryId == fid))
             return BadRequest(new { message = "İşçi tapılmadı." });
-        if (dto.Month is < 1 or > 12) return BadRequest(new { message = "Ay yanlışdır." });
 
-        var mode = dto.Mode == "Daily" ? PayMode.Daily : PayMode.Monthly;
-        long assigned;
-        long daily = 0;
-        if (mode == PayMode.Daily)
-        {
-            daily = Money.FromAzn(dto.SalaryAzn).Qepik;
-            assigned = LedgerCalculator.DailyAssigned(daily, dto.WorkedDays);
-        }
-        else assigned = Money.FromAzn(dto.SalaryAzn).Qepik;
-
-        long adv = 0;
-        if (dto.HasAdvance) adv = Money.FromAzn(dto.AdvanceAzn).Qepik;
+        var (mode, assigned, daily) = AssignedFrom(dto);
 
         var existing = await Db.SalaryAssignments.FirstOrDefaultAsync(a =>
-            a.FactoryId == fid && a.EmployeeId == dto.EmployeeId && a.Year == dto.Year && a.Month == dto.Month);
+            a.FactoryId == fid && a.EmployeeId == dto.EmployeeId);
         if (existing is null)
         {
-            existing = new SalaryAssignment { FactoryId = fid, EmployeeId = dto.EmployeeId };
+            var today = DateTime.Today;
+            existing = new SalaryAssignment
+            {
+                FactoryId = fid,
+                EmployeeId = dto.EmployeeId,
+                Year = today.Year,
+                Month = today.Month,
+                PeriodStart = new DateTime(1900, 1, 1)
+            };
             Db.SalaryAssignments.Add(existing);
         }
-        existing.Year = dto.Year;
-        existing.Month = dto.Month;
         existing.Mode = mode;
         existing.DailyRateQepik = daily;
-        existing.WorkedDays = dto.WorkedDays;
+        existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
         existing.AssignedQepik = assigned;
-        existing.HasAdvance = dto.HasAdvance;
-        existing.AdvanceQepik = adv;
         await Db.SaveChangesAsync();
         return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
+    });
+
+    [HttpPut("assignments/{id:int}")]
+    public Task<IActionResult> UpdateAssign(int id, AssignDto dto) => RequireFactory(async fid =>
+    {
+        var existing = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.Id == id && a.FactoryId == fid);
+        if (existing is null) return NotFound(new { message = "Maaş tapılmadı." });
+
+        var (mode, assigned, daily) = AssignedFrom(dto);
+
+        existing.Mode = mode;
+        existing.DailyRateQepik = daily;
+        existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
+        existing.AssignedQepik = assigned;
+        await Db.SaveChangesAsync();
+        return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
+    });
+
+    [HttpDelete("assignments/{id:int}")]
+    public Task<IActionResult> DeleteAssign(int id) => RequireFactory(async fid =>
+    {
+        var row = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.Id == id && a.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Maaş tapılmadı." });
+        Db.SalaryAssignments.Remove(row);
+        await Db.SaveChangesAsync();
+        return Ok(new { ok = true });
     });
 
     [HttpPost("pay")]
@@ -161,6 +203,9 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
     {
         if (!await Db.Employees.AnyAsync(e => e.Id == dto.EmployeeId && e.FactoryId == fid))
             return BadRequest(new { message = "İşçi tapılmadı." });
+        var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == dto.EmployeeId);
+        if (assignment is null) return BadRequest(new { message = "Əvvəlcə maaş təyin edin." });
+        TouchPeriod(assignment, dto.PaidAt, dto.IsNewMonth);
         var cash = Money.FromAzn(dto.CashAzn).Qepik;
         var unit = Money.FromAzn(dto.ProductUnitAzn).Qepik;
         var inKind = LedgerCalculator.LineTotal(unit, dto.ProductQty);
@@ -176,7 +221,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
             ProductQty = dto.ProductQty,
             ProductUnitQepik = unit,
             InKindQepik = inKind,
-            Note = dto.Note?.Trim() ?? ""
+            Note = dto.Note?.Trim() ?? "",
+            IsAdvance = dto.IsAdvance
         });
         await Db.SaveChangesAsync();
         return Ok(new
@@ -184,6 +230,43 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
             cashAzn = Money.FromQepik(cash).ToAznString(),
             inKindAzn = Money.FromQepik(inKind).ToAznString()
         });
+    });
+
+    [HttpPut("payments/{id:int}")]
+    public Task<IActionResult> UpdatePay(int id, PayDto dto) => RequireFactory(async fid =>
+    {
+        var row = await Db.SalaryPayments.FirstOrDefaultAsync(p => p.Id == id && p.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Ödəniş tapılmadı." });
+        var cash = Money.FromAzn(dto.CashAzn).Qepik;
+        var unit = Money.FromAzn(dto.ProductUnitAzn).Qepik;
+        var inKind = LedgerCalculator.LineTotal(unit, dto.ProductQty);
+        if (cash == 0 && inKind == 0) return BadRequest(new { message = "Nağd və ya məhsul ödənişi daxil edin." });
+        row.PaidAt = dto.PaidAt.Date;
+        row.CashQepik = cash;
+        row.ProductName = dto.ProductName?.Trim() ?? "";
+        row.ProductQty = dto.ProductQty;
+        row.ProductUnitQepik = unit;
+        row.InKindQepik = inKind;
+        row.Note = dto.Note?.Trim() ?? "";
+        row.IsAdvance = dto.IsAdvance;
+        var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == row.EmployeeId);
+        if (assignment is not null) TouchPeriod(assignment, dto.PaidAt, newPeriod: false);
+        await Db.SaveChangesAsync();
+        return Ok(new
+        {
+            cashAzn = Money.FromQepik(cash).ToAznString(),
+            inKindAzn = Money.FromQepik(inKind).ToAznString()
+        });
+    });
+
+    [HttpDelete("payments/{id:int}")]
+    public Task<IActionResult> DeletePay(int id) => RequireFactory(async fid =>
+    {
+        var row = await Db.SalaryPayments.FirstOrDefaultAsync(p => p.Id == id && p.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Ödəniş tapılmadı." });
+        Db.SalaryPayments.Remove(row);
+        await Db.SaveChangesAsync();
+        return Ok(new { ok = true });
     });
 
     [HttpPost("deduct")]
@@ -194,6 +277,9 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         if (amt <= 0) return BadRequest(new { message = "Kəsim məbləği 0-dan böyük olmalıdır." });
         if (!await Db.Employees.AnyAsync(e => e.Id == dto.EmployeeId && e.FactoryId == fid))
             return BadRequest(new { message = "İşçi tapılmadı." });
+        var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == dto.EmployeeId);
+        if (assignment is null) return BadRequest(new { message = "Əvvəlcə maaş təyin edin." });
+        TouchPeriod(assignment, dto.AppliedAt, newPeriod: false);
         Db.SalaryDeductions.Add(new SalaryDeduction
         {
             FactoryId = fid,
@@ -205,4 +291,77 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         await Db.SaveChangesAsync();
         return Ok(new { amountAzn = Money.FromQepik(amt).ToAznString() });
     });
+
+    [HttpPut("deductions/{id:int}")]
+    public Task<IActionResult> UpdateDeduct(int id, DeductDto dto) => RequireFactory(async fid =>
+    {
+        var row = await Db.SalaryDeductions.FirstOrDefaultAsync(d => d.Id == id && d.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Kəsim tapılmadı." });
+        if (string.IsNullOrWhiteSpace(dto.Note)) return BadRequest(new { message = "Kəsim səbəbi məcburidir." });
+        var amt = Money.FromAzn(dto.AmountAzn).Qepik;
+        if (amt <= 0) return BadRequest(new { message = "Kəsim məbləği 0-dan böyük olmalıdır." });
+        row.AppliedAt = dto.AppliedAt.Date;
+        row.AmountQepik = amt;
+        row.Note = dto.Note.Trim();
+        var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == row.EmployeeId);
+        if (assignment is not null) TouchPeriod(assignment, dto.AppliedAt, newPeriod: false);
+        await Db.SaveChangesAsync();
+        return Ok(new { amountAzn = Money.FromQepik(amt).ToAznString() });
+    });
+
+    [HttpDelete("deductions/{id:int}")]
+    public Task<IActionResult> DeleteDeduct(int id) => RequireFactory(async fid =>
+    {
+        var row = await Db.SalaryDeductions.FirstOrDefaultAsync(d => d.Id == id && d.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Kəsim tapılmadı." });
+        Db.SalaryDeductions.Remove(row);
+        await Db.SaveChangesAsync();
+        return Ok(new { ok = true });
+    });
+
+    private readonly record struct PeriodFig(PayrollSnapshot Snap, long PayAdv, long PayCash, long KindAll, long LegacyAdv);
+
+    private static PeriodFig PeriodFigures(SalaryAssignment? a, IEnumerable<SalaryPayment> pays, IEnumerable<SalaryDeduction> deds)
+    {
+        var from = a is null || a.PeriodStart.Year < 1901 ? DateTime.MinValue : a.PeriodStart.Date;
+        var p = pays.Where(x => x.PaidAt.Date >= from).ToList();
+        var d = deds.Where(x => x.AppliedAt.Date >= from).ToList();
+        var payAdv = p.Where(x => x.IsAdvance).Sum(x => x.CashQepik);
+        var payCash = p.Where(x => !x.IsAdvance).Sum(x => x.CashQepik);
+        var kind = p.Sum(x => x.InKindQepik);
+        var legacy = from.Year < 1901 ? a?.AdvanceQepik ?? 0 : 0;
+        var snap = LedgerCalculator.Payroll(
+            a?.AssignedQepik ?? 0,
+            legacy,
+            d.Sum(x => x.AmountQepik),
+            p.Sum(x => x.CashQepik),
+            kind);
+        return new PeriodFig(snap, payAdv, payCash, kind, legacy);
+    }
+
+    private static (PayMode Mode, long Assigned, long Daily) AssignedFrom(AssignDto dto)
+    {
+        var mode = dto.Mode == "Daily" ? PayMode.Daily : PayMode.Monthly;
+        if (mode == PayMode.Daily)
+        {
+            var daily = Money.FromAzn(dto.SalaryAzn).Qepik;
+            var days = Math.Max(dto.WorkedDays, 1);
+            return (mode, LedgerCalculator.DailyAssigned(daily, days), daily);
+        }
+        return (mode, Money.FromAzn(dto.SalaryAzn).Qepik, 0L);
+    }
+
+    private static void TouchPeriod(SalaryAssignment a, DateTime at, bool newPeriod)
+    {
+        var day = at.Date;
+        if (newPeriod)
+        {
+            a.PeriodStart = day;
+            a.AdvanceQepik = 0;
+            a.HasAdvance = false;
+            return;
+        }
+        if (a.PeriodStart.Year >= 1901 && day < a.PeriodStart.Date)
+            a.PeriodStart = day;
+    }
 }

@@ -1,5 +1,4 @@
 using AgsuGlobalInternalSystem.Domain;
-using AgsuGlobalInternalSystem.Finance;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -27,60 +26,47 @@ public static class DbSeeder
             new UserFactory { UserId = admin.Id, FactoryId = f1.Id },
             new UserFactory { UserId = admin.Id, FactoryId = f2.Id },
             new UserFactory { UserId = op.Id, FactoryId = f1.Id });
-
-        var nurlan = new Employee
-        {
-            FactoryId = f1.Id, FirstName = "Nurlan", LastName = "Məmmədov", FatherName = "Elçin",
-            Fin = "1ABCDE2", SerialNumber = "AA1234567", Phone = "+994501112233",
-            HireDate = new DateTime(2024, 3, 1)
-        };
-        db.Employees.AddRange(nurlan, new Employee
-        {
-            FactoryId = f1.Id, FirstName = "Leyla", LastName = "Hüseynova", FatherName = "Rauf",
-            Fin = "7XYZAB9", SerialNumber = "AZE998877", Phone = "+994557778899",
-            HireDate = new DateTime(2025, 1, 15)
-        });
-
-        var anar = new Party { FactoryId = f1.Id, Name = "Anar", Phone = "+994501000001" };
-        var memmed = new Party { FactoryId = f1.Id, Name = "Məmməd", Phone = "+994501000002" };
-        db.Parties.AddRange(anar, memmed);
-        db.StaffMembers.Add(new StaffMember { FactoryId = f1.Id, FullName = "Rəşad Əliyev", Title = "Direktor" });
         await db.SaveChangesAsync();
+    }
 
-        db.RawStocks.AddRange(
-            new RawStock
-            {
-                FactoryId = f1.Id, PartyId = anar.Id, Category = MaterialCategory.Box,
-                Manufacturer = "AgsuPack", Name = "Araq qutusu", BoxName = "Araq qutusu",
-                InnerCount = 6, Volume = "0.5L", UnitPriceQepik = Money.FromAzn(4.50m).Qepik,
-                Qty = 4, MinQty = 2
-            },
-            new RawStock
-            {
-                FactoryId = f1.Id, PartyId = memmed.Id, Category = MaterialCategory.Box,
-                Manufacturer = "AgsuPack", Name = "Araq qutusu", BoxName = "Araq qutusu",
-                InnerCount = 6, Volume = "0.5L", UnitPriceQepik = Money.FromAzn(4.50m).Qepik,
-                Qty = 10, MinQty = 2
-            },
-            new RawStock
-            {
-                FactoryId = f1.Id, PartyId = anar.Id, Category = MaterialCategory.Bottle,
-                Manufacturer = "GlassAZ", Name = "0.5 şüşə", Volume = "0.5L",
-                UnitPriceQepik = Money.FromAzn(0.35m).Qepik, Qty = 200, MinQty = 50
-            },
-            new RawStock
-            {
-                FactoryId = f1.Id, PartyId = anar.Id, Category = MaterialCategory.Cap,
-                Manufacturer = "CapPro", Name = "Qapaq standart", Volume = "28mm",
-                UnitPriceQepik = Money.FromAzn(0.08m).Qepik, Qty = 180, MinQty = 40
-            });
-
-        var now = DateTime.Today;
-        db.SalaryAssignments.Add(new SalaryAssignment
+    public static async Task CollapseSalaryAssignmentsAsync(AppDbContext db)
+    {
+        var all = await db.SalaryAssignments.ToListAsync();
+        var extra = all.GroupBy(a => new { a.FactoryId, a.EmployeeId })
+            .SelectMany(g => g.OrderByDescending(x => x.Year).ThenByDescending(x => x.Month).Skip(1))
+            .ToList();
+        if (extra.Count > 0)
         {
-            FactoryId = f1.Id, EmployeeId = nurlan.Id, Year = now.Year, Month = now.Month,
-            Mode = PayMode.Monthly, AssignedQepik = Money.FromAzn(500m).Qepik
-        });
+            db.SalaryAssignments.RemoveRange(extra);
+            await db.SaveChangesAsync();
+        }
+
+        await db.Database.ExecuteSqlRawAsync("""
+            IF EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SalaryAssignments_FactoryId_EmployeeId_Year_Month' AND object_id = OBJECT_ID('SalaryAssignments'))
+                DROP INDEX IX_SalaryAssignments_FactoryId_EmployeeId_Year_Month ON SalaryAssignments;
+            IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_SalaryAssignments_FactoryId_EmployeeId' AND object_id = OBJECT_ID('SalaryAssignments'))
+                CREATE UNIQUE INDEX IX_SalaryAssignments_FactoryId_EmployeeId ON SalaryAssignments (FactoryId, EmployeeId);
+            """);
+    }
+
+    public static async Task MigrateAssignmentAdvancesAsync(AppDbContext db)
+    {
+        var leftover = await db.SalaryAssignments.Where(a => a.AdvanceQepik > 0).ToListAsync();
+        if (leftover.Count == 0) return;
+        foreach (var a in leftover)
+        {
+            db.SalaryPayments.Add(new SalaryPayment
+            {
+                FactoryId = a.FactoryId,
+                EmployeeId = a.EmployeeId,
+                PaidAt = new DateTime(a.Year, a.Month, Math.Min(28, DateTime.DaysInMonth(a.Year, a.Month))),
+                CashQepik = a.AdvanceQepik,
+                IsAdvance = true,
+                Note = "Avans"
+            });
+            a.AdvanceQepik = 0;
+            a.HasAdvance = false;
+        }
         await db.SaveChangesAsync();
     }
 }

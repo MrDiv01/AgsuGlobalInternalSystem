@@ -63,6 +63,34 @@ public class StaffController(AppDbContext db) : FactoryApiController(db)
         await Db.SaveChangesAsync();
         return Ok(new { amountAzn = Money.FromQepik(amt).ToAznString() });
     });
+
+    [HttpPut("withdraw/{id:int}")]
+    public Task<IActionResult> UpdateWithdraw(int id, WithdrawIn dto) => RequireFactory(async fid =>
+    {
+        var row = await Db.StaffWithdrawals.FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Məbləğ tapılmadı." });
+        if (string.IsNullOrWhiteSpace(dto.Note)) return BadRequest(new { message = "Qeyd məcburidir." });
+        var amt = Money.FromAzn(dto.AmountAzn).Qepik;
+        if (amt <= 0) return BadRequest(new { message = "Məbləğ 0-dan böyük olmalıdır." });
+        if (!await Db.StaffMembers.AnyAsync(x => x.Id == dto.StaffMemberId && x.FactoryId == fid))
+            return BadRequest(new { message = "Heyət üzvü tapılmadı." });
+        row.StaffMemberId = dto.StaffMemberId;
+        row.AmountQepik = amt;
+        row.Note = dto.Note.Trim();
+        row.TakenAt = dto.TakenAt.Date;
+        await Db.SaveChangesAsync();
+        return Ok(new { amountAzn = Money.FromQepik(amt).ToAznString() });
+    });
+
+    [HttpDelete("withdraw/{id:int}")]
+    public Task<IActionResult> DeleteWithdraw(int id) => RequireFactory(async fid =>
+    {
+        var row = await Db.StaffWithdrawals.FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == fid);
+        if (row is null) return NotFound(new { message = "Məbləğ tapılmadı." });
+        Db.StaffWithdrawals.Remove(row);
+        await Db.SaveChangesAsync();
+        return Ok(new { ok = true });
+    });
 }
 
 [Route("api/parties")]

@@ -70,6 +70,7 @@ public class SalaryAssignment
     public long AssignedQepik { get; set; }
     public bool HasAdvance { get; set; }
     public long AdvanceQepik { get; set; }
+    public DateTime PeriodStart { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -86,6 +87,7 @@ public class SalaryPayment
     public long ProductUnitQepik { get; set; }
     public long InKindQepik { get; set; }
     public string Note { get; set; } = "";
+    public bool IsAdvance { get; set; }
 }
 
 public class SalaryDeduction

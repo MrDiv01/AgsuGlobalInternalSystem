@@ -59,7 +59,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         b.Entity<SalaryAssignment>(e =>
         {
-            e.HasIndex(x => new { x.FactoryId, x.EmployeeId, x.Year, x.Month }).IsUnique();
+            e.HasIndex(x => new { x.FactoryId, x.EmployeeId }).IsUnique();
         });
 
         b.Entity<Expense>().Property(x => x.Quantity).HasPrecision(18, 4);

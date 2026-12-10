@@ -50,7 +50,16 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.EnsureCreatedAsync();
+    await db.Database.ExecuteSqlRawAsync("""
+        IF COL_LENGTH('SalaryPayments', 'IsAdvance') IS NULL
+            ALTER TABLE SalaryPayments ADD IsAdvance bit NOT NULL CONSTRAINT DF_SalaryPayments_IsAdvance DEFAULT 0;
+        IF COL_LENGTH('SalaryAssignments', 'PeriodStart') IS NULL
+            ALTER TABLE SalaryAssignments ADD PeriodStart datetime2 NOT NULL CONSTRAINT DF_SalaryAssignments_PeriodStart DEFAULT '19000101';
+        UPDATE SalaryAssignments SET PeriodStart = '19000101' WHERE PeriodStart > '19000101';
+        """);
     await DbSeeder.SeedAsync(db);
+    await DbSeeder.CollapseSalaryAssignmentsAsync(db);
+    await DbSeeder.MigrateAssignmentAdvancesAsync(db);
     var web = scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>();
     Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "invoices"));
 }
