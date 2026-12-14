@@ -12,12 +12,19 @@ public class ExpensesController(AppDbContext db) : FactoryApiController(db)
     public record ExpDto(string Category, string Name, decimal Quantity, decimal UnitPriceAzn, DateTime SpentAt, string? Note);
 
     [HttpGet]
-    public Task<IActionResult> List(string? category) => RequireFactory(async fid =>
+    public Task<IActionResult> List(string? category, DateTime? from, DateTime? to, string? q) => RequireFactory(async fid =>
     {
-        var q = Db.Expenses.Where(x => x.FactoryId == fid);
-        if (category == "Household") q = q.Where(x => x.Category == ExpenseCategory.Household);
-        if (category == "Business") q = q.Where(x => x.Category == ExpenseCategory.Business);
-        var rows = await q.OrderByDescending(x => x.SpentAt).ThenByDescending(x => x.Id).ToListAsync();
+        var query = Db.Expenses.Where(x => x.FactoryId == fid);
+        if (category == "Household") query = query.Where(x => x.Category == ExpenseCategory.Household);
+        if (category == "Business") query = query.Where(x => x.Category == ExpenseCategory.Business);
+        if (from is not null) query = query.Where(x => x.SpentAt >= from.Value.Date);
+        if (to is not null) query = query.Where(x => x.SpentAt <= to.Value.Date);
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            query = query.Where(x => x.Name.Contains(term) || x.Note.Contains(term));
+        }
+        var rows = await query.OrderByDescending(x => x.SpentAt).ThenByDescending(x => x.Id).ToListAsync();
         var house = rows.Where(x => x.Category == ExpenseCategory.Household).Sum(x => x.TotalQepik);
         var biz = rows.Where(x => x.Category == ExpenseCategory.Business).Sum(x => x.TotalQepik);
         return Ok(new

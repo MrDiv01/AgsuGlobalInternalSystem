@@ -70,6 +70,25 @@
     });
   }
   const cancelBtn = () => `<button type="button" class="btn ghost" id="cx">${t("cancel")}</button>`;
+  function debounce(fn, ms) {
+    let id;
+    return (...args) => {
+      clearTimeout(id);
+      id = setTimeout(() => fn(...args), ms);
+    };
+  }
+  function attachTableMore(scope = root) {
+    scope.querySelectorAll(".table-card").forEach(card => {
+      if (card.querySelector(".table-more")) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "table-more";
+      btn.textContent = "···";
+      btn.title = "Cədvəli genişləndir";
+      btn.onclick = e => { e.stopPropagation(); card.classList.toggle("expanded"); };
+      card.appendChild(btn);
+    });
+  }
 
   function loginView() {
     root.innerHTML = `<div class="auth-wrap"><div class="auth-card">
@@ -132,7 +151,7 @@
   const navGroups = [
     { id: "hr", title: "groupHr", items: [["dash", "dash"], ["employees", "employees"], ["payroll", "payroll"], ["staff", "staff"]] },
     { id: "fin", title: "groupFin", items: [["expenses", "expenses"], ["customers", "customers"], ["stats", "stats"]] },
-    { id: "wh", title: "groupWh", items: [["warehouse", "warehouse"], ["production", "production"], ["finished", "finished"], ["returns", "returns"], ["factoryDebt", "factoryDebt"], ["sales", "sales"]] },
+    { id: "wh", title: "groupWh", items: [["parties", "parties"], ["warehouse", "warehouse"], ["production", "production"], ["finished", "finished"], ["returns", "returns"], ["factoryDebt", "factoryDebt"], ["sales", "sales"]] },
     { id: "sys", title: "groupSys", admin: true, items: [["users", "users"], ["factories", "factories"]] }
   ];
   const groupFor = (page) => navGroups.find(g => g.items.some(i => i[0] === page))?.id || "hr";
@@ -148,6 +167,7 @@
     expenses: ic('<path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'),
     customers: ic('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'),
     stats: ic('<path d="M4 19V9"/><path d="M12 19V5"/><path d="M20 19v-7"/>'),
+    parties: ic('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
     warehouse: ic('<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/>'),
     production: ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 8 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.6 15a1.7 1.7 0 0 0-1.5-1H2a2 2 0 1 1 0-4h.2A1.7 1.7 0 0 0 3.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 8 4.6 1.7 1.7 0 0 0 9 3.1V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 20.4 9a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/>'),
     finished: ic('<path d="M21 8v13H3V8"/><path d="M1 4h22v4H1z"/><path d="M10 12h4"/>'),
@@ -227,16 +247,7 @@
     root.querySelector("#side-ov")?.addEventListener("click", () => { state.menuOpen = false; applyNavUi(); });
     root.querySelector("#out").onclick = async () => { await api("/api/auth/logout", { method: "POST" }); state.me = null; state.screen = "login"; render(); };
     root.querySelector("#switch-f").onclick = () => { state.screen = "factory"; state.menuOpen = false; render(); };
-    root.querySelectorAll(".table-card").forEach(card => {
-      if (card.querySelector(".table-more")) return;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "table-more";
-      btn.textContent = "···";
-      btn.title = "Cədvəli genişləndir";
-      btn.onclick = (e) => { e.stopPropagation(); card.classList.toggle("expanded"); };
-      card.appendChild(btn);
-    });
+    attachTableMore();
   }
 
   async function loadMe() { state.me = await api("/api/auth/me"); }
@@ -332,7 +343,7 @@
         <td>${r.hasAssignment
           ? `<div class="pay-actions">
                <button class="btn tiny" data-p="${r.employeeId}">${t("pay")}</button>
-               <button class="btn tiny" data-nm="${r.employeeId}">${r.mode === "Daily" ? t("payNewDay") : t("payNewMonth")}</button>
+               ${r.mode === "Monthly" ? `<button class="btn tiny" data-nm="${r.employeeId}">${t("payNewMonth")}</button>` : ""}
                <button class="btn ghost tiny" data-d="${r.employeeId}">${t("deduct")}</button>
              </div>`
           : `<span class="muted">${t("needSalaryFirst")}</span>`}</td>
@@ -406,21 +417,18 @@
     };
     root.querySelector("#as").onclick = () => assignModal();
     const payModal = async (id, pre, after, opts = {}) => {
-      const newMonth = !pre?.id && !!opts.newMonth;
       let row = data.rows.find(r => r.employeeId == id);
       try {
         const fresh = await api("/api/payroll?employeeId=" + id);
         if (fresh.rows?.[0]) row = fresh.rows[0];
       } catch { /* use table row */ }
       if (!row?.hasAssignment) { toast(t("needSalaryFirst"), true); return; }
+      const newMonth = !pre?.id && !!opts.newMonth && row.mode === "Monthly";
       const remainQ = newMonth ? (Number(row.assignedQepik) || 0) : (Number(row.remainingQepik) || 0);
       const remainAzn = newMonth ? row.assignedAzn : row.remainingAzn;
       const remClass = remainQ > 0 ? "warn" : "ok";
-      const isDaily = row.mode === "Daily";
-      const newPayTitle = isDaily ? t("payNewDay") : t("payNewMonth");
-      const newPayHint = isDaily ? t("payNewDayHint") : t("payNewMonthHint");
-      const m = openModal(`<h3>${pre?.id ? t("edit") : (newMonth ? newPayTitle : t("pay"))}</h3>
-        <p class="muted">${newMonth ? newPayHint : t("payRemainHint")}</p>
+      const m = openModal(`<h3>${pre?.id ? t("edit") : (newMonth ? t("payNewMonth") : t("pay"))}</h3>
+        <p class="muted">${newMonth ? t("payNewMonthHint") : t("payRemainHint")}</p>
         <div class="pay-snap cards">
           <div class="card"><div class="k">${t("assigned")}</div><div class="v">${esc(row.assignedAzn)} ₼</div></div>
           <div class="card"><div class="k">${t("remaining")}</div><div class="v ${remClass}" id="pay-rem">${esc(remainAzn)} ₼</div></div>
@@ -461,7 +469,8 @@
           fullName: row.fullName,
           id: row.assignmentId,
           mode: row.mode,
-          salaryAzn: row.assignedAzn,
+          salaryAzn: row.salaryAzn || row.assignedAzn,
+          workedDays: row.workedDays,
           isIncrease: true
         }, {
           saved: async () => {
@@ -677,187 +686,564 @@
   }
 
   async function pageExpenses() {
-    const data = await api("/api/expenses");
-    shell(`<div class="toolbar">
-        <button class="btn" id="addh">${t("household")}</button>
-        <button class="btn biz" id="addb">${t("business")}</button>
-      </div>
-      <div class="cards">
-        <div class="card"><div class="k">${t("household")}</div><div class="v">${esc(data.totals.householdAzn)} ₼</div></div>
-        <div class="card"><div class="k">${t("business")}</div><div class="v">${esc(data.totals.businessAzn)} ₼</div></div>
-        <div class="card"><div class="k">${t("total")}</div><div class="v">${esc(data.totals.allAzn)} ₼</div></div>
-      </div>
-      <div class="card table-card"><table><thead><tr>
-        <th>${t("date")}</th><th></th><th>${t("itemName")}</th><th>${t("qty")}</th><th>${t("unit")}</th><th>${t("total")}</th><th></th>
-      </tr></thead><tbody>
-      ${data.rows.map(r => `<tr>
-        <td>${esc(r.spentAt)}</td><td>${r.category === "Business" ? t("business") : t("household")}</td>
-        <td>${esc(r.name)}</td><td>${esc(r.quantity)}</td><td class="money">${esc(r.unitPriceAzn)}</td>
-        <td class="money">${esc(r.totalAzn)}</td>
-        <td><button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button></td>
-      </tr>`).join("") || `<tr><td colspan="7" class="empty">${t("empty")}</td></tr>`}
-      </tbody></table></div>`);
-    const openExp = (cat) => {
-      const m = openModal(`<h3>${cat === "Business" ? t("business") : t("household")}</h3>
-        <form id="xf" class="stack mt">
-          <label>${t("itemName")}</label><input name="name" required>
-          <div class="grid2">
-            <div><label>${t("qty")}</label><input name="quantity" type="number" step="0.0001" value="1"></div>
-            <div><label>${t("unit")}</label><input name="unitPriceAzn" type="number" step="0.01" value="0"></div>
+    const f = { category: "", from: "", to: "", q: "" };
+    const qs = () => {
+      const p = new URLSearchParams();
+      if (f.category) p.set("category", f.category);
+      if (f.from) p.set("from", f.from);
+      if (f.to) p.set("to", f.to);
+      if (f.q) p.set("q", f.q);
+      const s = p.toString();
+      return s ? "?" + s : "";
+    };
+    const readFilter = () => {
+      f.category = root.querySelector("#ex-cat")?.value || "";
+      f.from = root.querySelector("#ex-from")?.value || "";
+      f.to = root.querySelector("#ex-to")?.value || "";
+      f.q = (root.querySelector("#ex-q")?.value || "").trim();
+    };
+    const resultsHtml = (data) => `<div class="cards">
+          <div class="card"><div class="k">${t("household")}</div><div class="v">${esc(data.totals.householdAzn)} ₼</div></div>
+          <div class="card"><div class="k">${t("business")}</div><div class="v">${esc(data.totals.businessAzn)} ₼</div></div>
+          <div class="card"><div class="k">${t("total")}</div><div class="v">${esc(data.totals.allAzn)} ₼</div></div>
+        </div>
+        <div class="card table-card"><table><thead><tr>
+          <th>${t("date")}</th><th>${t("kind")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th>${t("unit")}</th><th>${t("total")}</th><th></th>
+        </tr></thead><tbody>
+        ${data.rows.map(r => `<tr>
+          <td>${esc(r.spentAt)}</td><td>${r.category === "Business" ? t("business") : t("household")}</td>
+          <td>${esc(r.name)}</td><td>${esc(r.quantity)}</td><td class="money">${esc(r.unitPriceAzn)}</td>
+          <td class="money">${esc(r.totalAzn)}</td>
+          <td><button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button></td>
+        </tr>`).join("") || `<tr><td colspan="7" class="empty">${t("empty")}</td></tr>`}
+        </tbody></table></div>`;
+    const bindRows = () => {
+      root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+        await api("/api/expenses/" + b.dataset.del, { method: "DELETE" });
+        await load();
+      });
+      attachTableMore(root.querySelector("#ex-results") || root);
+    };
+    let seq = 0;
+    const load = async (keep) => {
+      const n = ++seq;
+      const data = await api("/api/expenses" + qs());
+      if (n !== seq) return;
+      const box = root.querySelector("#ex-results");
+      if (keep && box) {
+        box.innerHTML = resultsHtml(data);
+        bindRows();
+      } else paint(data);
+    };
+    const liveSearch = debounce(() => { readFilter(); load(true); }, 180);
+    const paint = (data) => {
+      shell(`<div class="toolbar">
+          <button class="btn" id="addh">${t("household")}</button>
+          <button class="btn biz" id="addb">${t("business")}</button>
+        </div>
+        <div class="toolbar filters">
+          <div><label>${t("filter")}</label>
+            <select id="ex-cat">
+              <option value="">${t("all")}</option>
+              <option value="Household" ${f.category === "Household" ? "selected" : ""}>${t("household")}</option>
+              <option value="Business" ${f.category === "Business" ? "selected" : ""}>${t("business")}</option>
+            </select>
           </div>
-          <div class="live-total" id="lt">${t("total")}: 0.00 ₼</div>
-          <label>${t("date")}</label><input name="spentAt" type="date" value="${today()}">
-          <label>${t("note")}</label><input name="note">
+          <div><label>${t("fromDate")}</label><input id="ex-from" type="date" value="${esc(f.from)}"></div>
+          <div><label>${t("toDate")}</label><input id="ex-to" type="date" value="${esc(f.to)}"></div>
+          <div class="grow"><label>${t("search")}</label><input id="ex-q" value="${esc(f.q)}" placeholder="${esc(t("itemName"))}" autocomplete="off"></div>
+          <button class="btn" id="ex-go">${t("apply")}</button>
+          <button class="btn ghost" id="ex-reset" type="button">${t("reset")}</button>
+        </div>
+        <div id="ex-results">${resultsHtml(data)}</div>`);
+      const openExp = (cat) => {
+        const m = openModal(`<h3>${cat === "Business" ? t("business") : t("household")}</h3>
+          <form id="xf" class="stack mt">
+            <label>${t("itemName")}</label><input name="name" required>
+            <div class="grid2">
+              <div><label>${t("qty")}</label><input name="quantity" type="number" step="0.0001" value="1"></div>
+              <div><label>${t("unit")}</label><input name="unitPriceAzn" type="number" step="0.01" value="0"></div>
+            </div>
+            <div class="live-total" id="lt">${t("total")}: 0.00 ₼</div>
+            <label>${t("date")}</label><input name="spentAt" type="date" value="${today()}">
+            <label>${t("note")}</label><input name="note">
+            <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+          </form>`);
+        const upd = () => m.querySelector("#lt").textContent = `${t("total")}: ${Money.fmt(Money.lineTotal(m.querySelector("[name=unitPriceAzn]").value, m.querySelector("[name=quantity]").value))}`;
+        m.querySelectorAll("input").forEach(i => i.oninput = upd);
+        m.querySelector("#cx").onclick = closeModal;
+        m.querySelector("#xf").onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            await api("/api/expenses", { method: "POST", body: JSON.stringify({
+              category: cat, name: fd.get("name"), quantity: Money.parse(fd.get("quantity")),
+              unitPriceAzn: Money.parse(fd.get("unitPriceAzn")), spentAt: fd.get("spentAt"), note: fd.get("note")
+            }) });
+            closeModal(); await load();
+          } catch (err) { toast(err.message, true); }
+        };
+      };
+      root.querySelector("#addh").onclick = () => openExp("Household");
+      root.querySelector("#addb").onclick = () => openExp("Business");
+      const apply = async () => { readFilter(); await load(); };
+      root.querySelector("#ex-go").onclick = apply;
+      root.querySelector("#ex-cat").onchange = apply;
+      root.querySelector("#ex-from").onchange = apply;
+      root.querySelector("#ex-to").onchange = apply;
+      root.querySelector("#ex-reset").onclick = async () => {
+        f.category = ""; f.from = ""; f.to = ""; f.q = "";
+        await load();
+      };
+      root.querySelector("#ex-q").oninput = liveSearch;
+      root.querySelector("#ex-q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); apply(); } };
+      bindRows();
+    };
+    await load();
+  }
+
+  async function pageCustomers() {
+    const f = { from: "", to: "", q: "", status: "" };
+    const qs = () => {
+      const p = new URLSearchParams();
+      if (f.from) p.set("from", f.from);
+      if (f.to) p.set("to", f.to);
+      if (f.q) p.set("q", f.q);
+      if (f.status) p.set("status", f.status);
+      const s = p.toString();
+      return s ? "?" + s : "";
+    };
+    const readFilter = () => {
+      f.from = root.querySelector("#cu-from")?.value || "";
+      f.to = root.querySelector("#cu-to")?.value || "";
+      f.q = (root.querySelector("#cu-q")?.value || "").trim();
+      f.status = root.querySelector("#cu-st")?.value || "";
+    };
+    let rows = [];
+    const resultsHtml = (data) => {
+      rows = data.rows || [];
+      return `<div class="cards">
+          <div class="card"><div class="k">${t("total")}</div><div class="v">${esc(data.totals.totalAzn)} ₼</div></div>
+          <div class="card"><div class="k">${t("remaining")}</div><div class="v warn">${esc(data.totals.remainingAzn)} ₼</div></div>
+        </div>
+        <div class="card table-card"><table><thead><tr>
+          <th>${t("date")}</th><th>${t("customer")}</th><th>${t("phone")}</th><th>${t("email")}</th>
+          <th>${t("fin")}</th><th>${t("serial")}</th><th>${t("productName")}</th><th>${t("total")}</th>
+          <th>${t("official")}</th><th>${t("unofficial")}</th><th>${t("remaining")}</th><th>${t("due")}</th><th class="col-act"></th>
+        </tr></thead><tbody>
+        ${rows.map(r => `<tr class="clickable ${r.overdue ? "bad" : ""}" data-id="${r.id}">
+          <td>${esc(r.dealDate)}</td><td>${esc(r.customerName)}</td><td>${esc(r.phone)}</td><td>${esc(r.email)}</td>
+          <td>${esc(r.fin)}</td><td>${esc(r.serial)}</td><td>${esc(r.productName)}</td>
+          <td class="money">${esc(r.totalAzn)}</td><td>${esc(r.officialPaidAzn)}</td><td>${esc(r.unofficialPaidAzn)}</td>
+          <td class="money ${r.overdue ? "bad" : ""}">${esc(r.remainingAzn)}</td><td>${esc(r.dueDate)}</td>
+          <td class="col-act">
+            ${r.invoicePath ? `<a href="${esc(r.invoicePath)}" target="_blank">IMG</a> ` : ""}
+            ${r.idCardPath ? `<a href="${esc(r.idCardPath)}" target="_blank">ID</a> ` : ""}
+            <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+            <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+          </td>
+        </tr>`).join("") || `<tr><td colspan="13" class="empty">${t("empty")}</td></tr>`}
+        </tbody></table></div>`;
+    };
+    const bindRows = () => {
+      root.querySelectorAll("tr[data-id]").forEach(tr => {
+        tr.onclick = () => showDeal(rows.find(x => x.id == tr.dataset.id));
+      });
+      root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
+      root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openDeal(rows.find(x => x.id == b.dataset.ed)));
+      root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+        if (!await confirmDialog(t("askDeleteDeal"))) return;
+        await api("/api/customers/" + b.dataset.del, { method: "DELETE" });
+        await load();
+      });
+      attachTableMore(root.querySelector("#cu-results") || root);
+    };
+    let seq = 0;
+    const load = async (keep) => {
+      const n = ++seq;
+      const data = await api("/api/customers" + qs());
+      if (n !== seq) return;
+      const box = root.querySelector("#cu-results");
+      if (keep && box) {
+        box.innerHTML = resultsHtml(data);
+        bindRows();
+      } else paint(data);
+    };
+    const liveSearch = debounce(() => { readFilter(); load(true); }, 180);
+    const showDeal = (row) => {
+      if (!row) return;
+      const v = x => x ? esc(x) : t("none");
+      const m = openModal(`<h3>${esc(row.customerName || t("customers"))}</h3>
+        <div class="kv mt">
+          <div><span>${t("date")}</span><b>${v(row.dealDate)}</b></div>
+          <div><span>${t("due")}</span><b>${v(row.dueDate)}</b></div>
+          <div><span>${t("customer")}</span><b>${v(row.customerName)}</b></div>
+          <div><span>${t("phone")}</span><b>${v(row.phone)}</b></div>
+          <div><span>${t("email")}</span><b>${v(row.email)}</b></div>
+          <div><span>${t("fin")}</span><b>${v(row.fin)}</b></div>
+          <div><span>${t("serial")}</span><b>${v(row.serial)}</b></div>
+          <div><span>${t("productName")}</span><b>${v(row.productName)}</b></div>
+          <div><span>${t("total")}</span><b>${v(row.totalAzn)} ₼</b></div>
+          <div><span>${t("official")}</span><b>${v(row.officialPaidAzn)} ₼</b></div>
+          <div><span>${t("unofficial")}</span><b>${v(row.unofficialPaidAzn)} ₼</b></div>
+          <div><span>${t("goods")}</span><b>${v(row.goodsValueAzn)} ₼</b></div>
+          <div><span>${t("remaining")}</span><b class="${row.overdue ? "bad" : "warn"}">${v(row.remainingAzn)} ₼</b></div>
+        </div>
+        ${(row.invoicePath || row.idCardPath) ? `<div class="deal-imgs">
+          ${row.invoicePath ? `<div><span class="muted">${t("invoice")}</span><a href="${esc(row.invoicePath)}" target="_blank"><img class="deal-img" src="${esc(row.invoicePath)}" alt=""></a></div>` : ""}
+          ${row.idCardPath ? `<div><span class="muted">${t("idCard")}</span><a href="${esc(row.idCardPath)}" target="_blank"><img class="deal-img" src="${esc(row.idCardPath)}" alt=""></a></div>` : ""}
+        </div>` : ""}
+        <div class="row mt">
+          <button class="btn" id="ed">${t("edit")}</button>
+          <button class="btn ghost" id="cx">${t("close")}</button>
+        </div>`, true);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#ed").onclick = () => { closeModal(); openDeal(row); };
+    };
+    const openDeal = (row) => {
+        const m = openModal(`<h3>${row ? t("edit") : t("add")}</h3>
+          <form id="cf" class="stack mt">
+            <div class="grid2">
+              <div><label>${t("date")}</label><input name="dealDate" type="date" value="${esc(row?.dealDate || today())}"></div>
+              <div><label>${t("due")}</label><input name="dueDate" type="date" value="${esc(row?.dueDate || today())}"></div>
+              <div><label>${t("customer")}</label><input name="customerName" required value="${esc(row?.customerName || "")}"></div>
+              <div><label>${t("phone")}</label><input name="phone" value="${esc(row?.phone || "")}"></div>
+              <div><label>${t("email")}</label><input name="email" type="email" value="${esc(row?.email || "")}"></div>
+              <div><label>${t("fin")}</label><input name="fin" maxlength="7" value="${esc(row?.fin || "")}"></div>
+              <div><label>${t("serial")}</label><input name="serial" value="${esc(row?.serial || "")}"></div>
+              <div><label>${t("productName")}</label><input name="productName" value="${esc(row?.productName || "")}"></div>
+              <div><label>${t("total")}</label><input name="totalAzn" type="number" step="0.01" value="${esc(row?.totalAzn || "0")}"></div>
+              <div><label>${t("official")}</label><input name="officialPaidAzn" type="number" step="0.01" value="${esc(row?.officialPaidAzn || "0")}"></div>
+              <div><label>${t("unofficial")}</label><input name="unofficialPaidAzn" type="number" step="0.01" value="${esc(row?.unofficialPaidAzn || "0")}"></div>
+              <div><label>${t("goods")}</label><input name="goodsValueAzn" type="number" step="0.01" value="${esc(row?.goodsValueAzn || "0")}"></div>
+            </div>
+            <div class="live-total" id="lt">${t("remaining")}: 0.00 ₼</div>
+            ${row?.invoicePath ? `<p class="muted"><a href="${esc(row.invoicePath)}" target="_blank">${t("currentInvoice")}</a></p>` : ""}
+            <label>${t("invoice")}</label><input name="invoice" type="file" accept="image/*">
+            ${row?.idCardPath ? `<p class="muted"><a href="${esc(row.idCardPath)}" target="_blank">${t("currentIdCard")}</a></p>` : ""}
+            <label>${t("idCard")}</label><input name="idCard" type="file" accept="image/*">
+            <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+          </form>`);
+        const upd = () => {
+          const q = Money.debt(m.querySelector("[name=totalAzn]").value, m.querySelector("[name=officialPaidAzn]").value, m.querySelector("[name=unofficialPaidAzn]").value);
+          const el = m.querySelector("#lt");
+          el.textContent = `${t("remaining")}: ${Money.fmt(q)}`;
+          el.classList.toggle("warn", q > 0);
+        };
+        m.querySelectorAll("input").forEach(i => i.oninput = upd);
+        upd();
+        m.querySelector("#cx").onclick = closeModal;
+        m.querySelector("#cf").onsubmit = async e => {
+          e.preventDefault();
+          try {
+            const fd = new FormData(e.target);
+            const saved = row
+              ? await api("/api/customers/" + row.id, { method: "PUT", body: fd })
+              : await api("/api/customers", { method: "POST", body: fd });
+            closeModal();
+            toast(t("remaining") + ": " + saved.remainingAzn + " ₼");
+            await load();
+          } catch (err) { toast(err.message, true); }
+        };
+    };
+    const paint = (data) => {
+      shell(`<div class="toolbar"><button class="btn" id="add">${t("add")}</button></div>
+        <div class="toolbar filters">
+          <div><label>${t("fromDate")}</label><input id="cu-from" type="date" value="${esc(f.from)}"></div>
+          <div><label>${t("toDate")}</label><input id="cu-to" type="date" value="${esc(f.to)}"></div>
+          <div><label>${t("filter")}</label>
+            <select id="cu-st">
+              <option value="">${t("all")}</option>
+              <option value="remaining" ${f.status === "remaining" ? "selected" : ""}>${t("hasDebt")}</option>
+              <option value="overdue" ${f.status === "overdue" ? "selected" : ""}>${t("overdue")}</option>
+              <option value="paid" ${f.status === "paid" ? "selected" : ""}>${t("paid")}</option>
+            </select>
+          </div>
+          <div class="grow"><label>${t("search")}</label><input id="cu-q" value="${esc(f.q)}" placeholder="${esc(t("customer") + " / " + t("phone") + " / " + t("fin"))}" autocomplete="off"></div>
+          <button class="btn" id="cu-go">${t("apply")}</button>
+          <button class="btn ghost" id="cu-reset" type="button">${t("reset")}</button>
+        </div>
+        <div id="cu-results">${resultsHtml(data)}</div>`);
+      root.querySelector("#add").onclick = () => openDeal(null);
+      const apply = async () => { readFilter(); await load(); };
+      root.querySelector("#cu-go").onclick = apply;
+      root.querySelector("#cu-st").onchange = apply;
+      root.querySelector("#cu-from").onchange = apply;
+      root.querySelector("#cu-to").onchange = apply;
+      root.querySelector("#cu-reset").onclick = async () => {
+        f.from = ""; f.to = ""; f.q = ""; f.status = "";
+        await load();
+      };
+      root.querySelector("#cu-q").oninput = liveSearch;
+      root.querySelector("#cu-q").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); apply(); } };
+      bindRows();
+    };
+    await load();
+  }
+
+  async function pageParties() {
+    const rows = await api("/api/parties");
+    shell(`<div class="toolbar"><button class="btn" id="add">${t("createParty")}</button></div>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("customer")}</th><th>${t("phone")}</th><th>${t("note")}</th><th class="col-act"></th>
+      </tr></thead><tbody>
+      ${rows.map(r => `<tr class="clickable" data-id="${r.id}">
+        <td>${esc(r.name)}</td><td>${esc(r.phone)}</td><td>${esc(r.note)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}
+      </tbody></table></div>`);
+    const openParty = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("createParty")}</h3>
+        <form id="pf" class="stack mt">
+          <label>${t("customer")}</label><input name="name" required value="${esc(row?.name || "")}">
+          <label>${t("phone")}</label><input name="phone" value="${esc(row?.phone || "")}">
+          <label>${t("note")}</label><input name="note" value="${esc(row?.note || "")}">
           <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
         </form>`);
-      const upd = () => m.querySelector("#lt").textContent = `${t("total")}: ${Money.fmt(Money.lineTotal(m.querySelector("[name=unitPriceAzn]").value, m.querySelector("[name=quantity]").value))}`;
-      m.querySelectorAll("input").forEach(i => i.oninput = upd);
       m.querySelector("#cx").onclick = closeModal;
-      m.querySelector("#xf").onsubmit = async e => {
+      m.querySelector("#pf").onsubmit = async e => {
         e.preventDefault();
-        const fd = new FormData(e.target);
+        const fd = Object.fromEntries(new FormData(e.target).entries());
         try {
-          await api("/api/expenses", { method: "POST", body: JSON.stringify({
-            category: cat, name: fd.get("name"), quantity: Money.parse(fd.get("quantity")),
-            unitPriceAzn: Money.parse(fd.get("unitPriceAzn")), spentAt: fd.get("spentAt"), note: fd.get("note")
-          }) });
+          if (row) await api("/api/parties/" + row.id, { method: "PUT", body: JSON.stringify(fd) });
+          else await api("/api/parties", { method: "POST", body: JSON.stringify(fd) });
           closeModal(); render();
         } catch (err) { toast(err.message, true); }
       };
     };
-    root.querySelector("#addh").onclick = () => openExp("Household");
-    root.querySelector("#addb").onclick = () => openExp("Business");
-    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api("/api/expenses/" + b.dataset.del, { method: "DELETE" }); render(); });
-  }
-
-  async function pageCustomers() {
-    const data = await api("/api/customers");
-    shell(`<div class="toolbar"><button class="btn" id="add">${t("add")}</button></div>
-      <div class="cards">
-        <div class="card"><div class="k">${t("total")}</div><div class="v">${esc(data.totals.totalAzn)} ₼</div></div>
-        <div class="card"><div class="k">${t("remaining")}</div><div class="v warn">${esc(data.totals.remainingAzn)} ₼</div></div>
-      </div>
-      <div class="card table-card"><table><thead><tr>
-        <th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th><th>${t("total")}</th>
-        <th>${t("official")}</th><th>${t("unofficial")}</th><th>${t("remaining")}</th><th>${t("due")}</th><th></th>
-      </tr></thead><tbody>
-      ${data.rows.map(r => `<tr>
-        <td>${esc(r.dealDate)}</td><td>${esc(r.customerName)}</td><td>${esc(r.productName)}</td>
-        <td class="money">${esc(r.totalAzn)}</td><td>${esc(r.officialPaidAzn)}</td><td>${esc(r.unofficialPaidAzn)}</td>
-        <td class="money ${r.overdue ? "bad" : ""}">${esc(r.remainingAzn)}</td><td>${esc(r.dueDate)}</td>
-        <td>${r.invoicePath ? `<a href="${esc(r.invoicePath)}" target="_blank">IMG</a>` : ""}
-            <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button></td>
-      </tr>`).join("") || `<tr><td colspan="9" class="empty">${t("empty")}</td></tr>`}
-      </tbody></table></div>`);
-    root.querySelector("#add").onclick = () => {
-      const m = openModal(`<h3>${t("customers")}</h3>
-        <form id="cf" class="stack mt">
-          <div class="grid2">
-            <div><label>${t("date")}</label><input name="dealDate" type="date" value="${today()}"></div>
-            <div><label>${t("due")}</label><input name="dueDate" type="date" value="${today()}"></div>
-            <div><label>${t("customer")}</label><input name="customerName" required></div>
-            <div><label>${t("productName")}</label><input name="productName"></div>
-            <div><label>${t("total")}</label><input name="totalAzn" type="number" step="0.01" value="0"></div>
-            <div><label>${t("official")}</label><input name="officialPaidAzn" type="number" step="0.01" value="0"></div>
-            <div><label>${t("unofficial")}</label><input name="unofficialPaidAzn" type="number" step="0.01" value="0"></div>
-            <div><label>${t("goods")}</label><input name="goodsValueAzn" type="number" step="0.01" value="0"></div>
-          </div>
-          <div class="live-total" id="lt">${t("remaining")}: 0.00 ₼</div>
-          <label>${t("invoice")}</label><input name="invoice" type="file" accept="image/*">
-          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
-        </form>`);
-      const upd = () => m.querySelector("#lt").textContent = `${t("remaining")}: ${Money.fmt(Money.debt(m.querySelector("[name=totalAzn]").value, m.querySelector("[name=officialPaidAzn]").value, m.querySelector("[name=unofficialPaidAzn]").value))}`;
-      m.querySelectorAll("input").forEach(i => i.oninput = upd);
+    const showParty = (r) => {
+      if (!r) return;
+      const v = x => x ? esc(x) : t("none");
+      const m = openModal(`<h3>${esc(r.name)}</h3>
+        <div class="kv mt">
+          <div><span>${t("customer")}</span><b>${v(r.name)}</b></div>
+          <div><span>${t("phone")}</span><b>${v(r.phone)}</b></div>
+          <div><span>${t("note")}</span><b>${v(r.note)}</b></div>
+        </div>
+        <div class="row mt">
+          <button class="btn" id="ed">${t("edit")}</button>
+          <button class="btn danger" id="del">${t("delete")}</button>
+          <button class="btn ghost" id="cx">${t("close")}</button>
+        </div>`, true);
       m.querySelector("#cx").onclick = closeModal;
-      m.querySelector("#cf").onsubmit = async e => {
-        e.preventDefault();
-        try {
-          const body = await api("/api/customers", { method: "POST", body: new FormData(e.target) });
-          closeModal(); toast(t("remaining") + ": " + body.remainingAzn + " ₼"); render();
-        } catch (err) { toast(err.message, true); }
+      m.querySelector("#ed").onclick = () => { closeModal(); openParty(r); };
+      m.querySelector("#del").onclick = async () => {
+        if (!await confirmDialog(t("askDeleteParty"))) return;
+        try { await api("/api/parties/" + r.id, { method: "DELETE" }); closeModal(); render(); }
+        catch (err) { toast(err.message, true); }
       };
     };
-    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { await api("/api/customers/" + b.dataset.del, { method: "DELETE" }); render(); });
+    root.querySelector("#add").onclick = () => openParty(null);
+    root.querySelectorAll("tr[data-id]").forEach(tr => {
+      tr.onclick = () => showParty(rows.find(x => x.id == tr.dataset.id));
+    });
+    root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openParty(rows.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteParty"))) return;
+      try { await api("/api/parties/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
 
   async function pageWarehouse() {
-    const [parties, stock] = await Promise.all([api("/api/parties"), api("/api/warehouse/stock?category=" + state.cat)]);
-    shell(`<div class="wh">
-      <div class="card">
-        <h3>${t("createParty")}</h3>
-        <form id="pf" class="stack mt">
-          <input name="name" required placeholder="${t("customer")}">
-          <input name="phone" placeholder="${t("phone")}">
-          <button class="btn">${t("save")}</button>
-        </form>
-        <div class="mt">${parties.map(p => `<div class="row mt"><strong>${esc(p.name)}</strong></div>`).join("")}</div>
-      </div>
-      <div>
-        <div class="pills mb">${CATS.map(c => `<button class="${state.cat === c ? "on" : ""}" data-cat="${c}">${t(c)}</button>`).join("")}</div>
-        <div class="toolbar"><button class="btn" id="rc">${t("receipt")}</button></div>
+    const [parties, stock] = await Promise.all([api("/api/parties"), api("/api/warehouse/stock")]);
+    const aznStr = q => Money.toAzn(q).toFixed(2);
+    const moneyOf = (s) => {
+      const say = s.receivedQty || s.qty;
+      const totalQ = Money.lineTotal(s.unitPriceAzn, say);
+      const dmgQ = Money.lineTotal(s.unitPriceAzn, s.damageQty);
+      return {
+        totalAzn: s.totalAzn ?? aznStr(totalQ),
+        damageAzn: s.damageAzn ?? aznStr(dmgQ),
+        remainingAzn: s.remainingAzn ?? aznStr(totalQ - dmgQ)
+      };
+    };
+    shell(`<div>
+        <div class="toolbar">
+          <button class="btn ghost" id="go-parties">${t("createParty")}</button>
+          <button class="btn" id="rc">${t("receipt")}</button>
+        </div>
         <div class="card table-card"><table><thead><tr>
-          <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("manufacturer")}</th><th>${t("qty")}</th>
-          <th>${t("unit")}</th><th>${t("minQty")}</th>
+          <th>${t("kind")}</th><th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("manufacturer")}</th>
+          <th>${t("qty")}</th><th class="dmg">${t("damage")}</th><th class="dmg">${t("damagePct")}</th><th>${t("remaining")}</th>
+          <th>${t("unit")}</th><th>${t("total")}</th><th class="dmg">${t("damageAzn")}</th><th>${t("remainAzn")}</th>
+          <th>${t("minQty")}</th><th class="col-act"></th>
         </tr></thead><tbody>
-        ${stock.map(s => `<tr class="${s.low ? "bad" : ""}">
-          <td>${esc(s.owner)}</td><td>${esc(s.name)}${s.boxName ? " / " + esc(s.boxName) : ""}</td>
-          <td>${esc(s.manufacturer)}</td><td>${esc(s.qty)}</td><td>${esc(s.unitPriceAzn)}</td>
+        ${stock.map(s => {
+          const mny = moneyOf(s);
+          return `<tr class="clickable ${s.low ? "bad" : ""}" data-id="${s.id}">
+          <td>${esc(t(s.category))}</td><td>${esc(s.owner)}</td>
+          <td>${esc(s.name)}${s.boxName ? " / " + esc(s.boxName) : ""}</td>
+          <td>${esc(s.manufacturer)}</td>
+          <td>${esc(s.receivedQty || s.qty)}</td>
+          <td class="dmg">${esc(s.damageQty ?? 0)}</td><td class="dmg">${esc(s.damagePercent ?? 0)}%</td>
+          <td>${esc(s.qty)}</td>
+          <td class="money">${esc(s.unitPriceAzn)}</td>
+          <td class="money">${esc(mny.totalAzn)}</td>
+          <td class="money dmg">${esc(mny.damageAzn)}</td>
+          <td class="money">${esc(mny.remainingAzn)}</td>
           <td>${esc(s.minQty)}</td>
-        </tr>`).join("") || `<tr><td colspan="6" class="empty">${t("empty")}</td></tr>`}
+          <td class="col-act">
+            <button class="btn ghost tiny" data-hist="${s.id}">${t("date")}</button>
+            <button class="btn ghost tiny" data-ed="${s.id}">${t("edit")}</button>
+            <button class="btn danger tiny" data-del="${s.id}">${t("delete")}</button>
+          </td>
+        </tr>`;
+        }).join("") || `<tr><td colspan="14" class="empty">${t("empty")}</td></tr>`}
         </tbody></table></div>
-      </div>
     </div>`);
-    root.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { state.cat = b.dataset.cat; render(); });
-    root.querySelector("#pf").onsubmit = async e => {
-      e.preventDefault();
-      const fd = Object.fromEntries(new FormData(e.target).entries());
-      try { await api("/api/parties", { method: "POST", body: JSON.stringify(fd) }); render(); }
+    const delStock = async (id) => {
+      if (!await confirmDialog(t("askDeleteStock"))) return;
+      try { await api("/api/warehouse/stock/" + id, { method: "DELETE" }); closeModal(); render(); }
       catch (err) { toast(err.message, true); }
     };
-    root.querySelector("#rc").onclick = () => {
-      const isBox = state.cat === "Box";
-      const isExc = state.cat === "Excise";
-      const m = openModal(`<h3>${t("receipt")} — ${t(state.cat)}</h3>
+    const kindLabel = k => t("move" + k) === "move" + k ? k : t("move" + k);
+    const showHistory = async (s) => {
+      if (!s) return;
+      let data;
+      try { data = await api("/api/warehouse/stock/" + s.id + "/history"); }
+      catch (err) { toast(err.message, true); return; }
+      const rows = data.rows || [];
+      const m = openModal(`<h3>${t("history")} — ${esc(s.name)}</h3>
+        <p class="muted">${esc(s.owner || "")}</p>
+        <div class="card table-card mt"><table><thead><tr>
+          <th>${t("date")}</th><th>${t("kind")}</th><th>${t("qty")}</th>
+          <th>${t("usedFor")}</th><th>${t("loanTo")}</th>
+        </tr></thead><tbody>
+        ${rows.map(r => `<tr>
+          <td>${esc(r.at)}</td>
+          <td>${esc(kindLabel(r.type))}</td>
+          <td>${esc(r.qty)}</td>
+          <td>${esc(r.reason || t("none"))}</td>
+          <td>${esc(r.to || t("none"))}</td>
+        </tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}
+        </tbody></table></div>
+        <div class="row mt"><button class="btn ghost" id="cx">${t("close")}</button></div>`, true);
+      m.querySelector("#cx").onclick = closeModal;
+    };
+    const openStock = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("receipt")}</h3>
         <form id="rf" class="stack mt">
-          ${isExc ? "" : `<label>${t("owner")}</label><select name="partyId">${parties.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>`}
-          <div class="grid2">
-            <div><label>${t("manufacturer")}</label><input name="manufacturer"></div>
-            <div><label>${t("itemName")}</label><input name="name" required></div>
-            ${isBox ? `<div><label>${t("boxName")}</label><input name="boxName"></div><div><label>${t("inner")}</label><input name="innerCount" type="number" step="0.0001" value="0"></div>` : ""}
-            <div><label>${t("volume")}</label><input name="volume"></div>
-            <div><label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="10"></div>
-            <div><label>${t("damage")}</label><input name="damageQty" type="number" step="0.0001" value="0"></div>
-            ${isExc ? "" : `<div><label>${t("unit")}</label><input name="unitPriceAzn" type="number" step="0.01" value="0"></div>`}
-            <div><label>${t("minQty")}</label><input name="minQty" type="number" step="0.0001" value="0"></div>
+          <label>${t("kind")}</label>
+          <select name="category">${CATS.map(c => `<option value="${c}" ${row?.category === c ? "selected" : ""}>${t(c)}</option>`).join("")}</select>
+          <div id="own">
+            <label>${t("owner")}</label>
+            <select name="partyId">${parties.map(p => `<option value="${p.id}" ${row?.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
           </div>
-          <div class="live-total" id="lt">${t("damagePct")}: 0%</div>
-          <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+          <div class="grid2">
+            <div><label>${t("manufacturer")}</label><input name="manufacturer" value="${esc(row?.manufacturer || "")}"></div>
+            <div><label>${t("itemName")}</label><input name="name" required value="${esc(row?.name || "")}"></div>
+            <div id="box-name"><label>${t("boxName")}</label><input name="boxName" value="${esc(row?.boxName || "")}"></div>
+            <div id="box-inner"><label>${t("inner")}</label><input name="innerCount" type="number" step="0.0001" value="${esc(row?.innerCount ?? 0)}"></div>
+            <div><label>${t("volume")}</label><input name="volume" value="${esc(row?.volume || "")}"></div>
+            <div><label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row ? (row.receivedQty || row.qty) : 10)}"></div>
+            <div><label>${t("damage")}</label><input name="damageQty" type="number" step="0.0001" value="${esc(row?.damageQty ?? 0)}"></div>
+            <div id="up"><label>${t("unit")}</label><input name="unitPriceAzn" type="number" step="0.01" value="${esc(row?.unitPriceAzn ?? 0)}"></div>
+            <div><label>${t("minQty")}</label><input name="minQty" type="number" step="0.0001" value="${esc(row?.minQty ?? 0)}"></div>
+          </div>
+          <div class="live-total" id="lt">${t("damagePct")}: 0% · ${t("total")}: 0.00 ₼ · ${t("damageAzn")}: 0.00 ₼ · ${t("remainAzn")}: 0.00 ₼</div>
+          <label>${t("date")}</label><input name="at" type="date" value="${esc(row?.lastAt || today())}">
           <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
         </form>`);
-      const upd = () => m.querySelector("#lt").textContent = `${t("damagePct")}: ${Money.damagePct(m.querySelector("[name=qty]").value, m.querySelector("[name=damageQty]").value)}%`;
+      const syncCat = () => {
+        const cat = m.querySelector("[name=category]").value;
+        m.querySelector("#own").style.display = cat === "Excise" ? "none" : "";
+        m.querySelector("#box-name").style.display = cat === "Box" ? "" : "none";
+        m.querySelector("#box-inner").style.display = cat === "Box" ? "" : "none";
+        m.querySelector("#up").style.display = cat === "Excise" ? "none" : "";
+      };
+      const upd = () => {
+        const q = m.querySelector("[name=qty]").value;
+        const d = m.querySelector("[name=damageQty]").value;
+        const unit = m.querySelector("[name=unitPriceAzn]").value;
+        const sum = Money.lineTotal(unit, q);
+        const dmg = Money.lineTotal(unit, d);
+        m.querySelector("#lt").innerHTML =
+          `<span class="dmg">${t("damagePct")}: ${esc(Money.damagePct(q, d))}%</span> · ${t("total")}: ${esc(Money.fmt(sum))} · <span class="dmg">${t("damageAzn")}: ${esc(Money.fmt(dmg))}</span> · ${t("remainAzn")}: ${esc(Money.fmt(sum - dmg))}`;
+      };
+      m.querySelector("[name=category]").onchange = () => { syncCat(); };
       m.querySelectorAll("input").forEach(i => i.oninput = upd);
+      syncCat();
+      upd();
       m.querySelector("#cx").onclick = closeModal;
       m.querySelector("#rf").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const cat = fd.get("category");
+        const body = {
+          partyId: cat === "Excise" ? null : (fd.get("partyId") ? Number(fd.get("partyId")) : null),
+          category: cat, manufacturer: fd.get("manufacturer"), name: fd.get("name"),
+          boxName: fd.get("boxName") || "", innerCount: Money.parse(fd.get("innerCount")),
+          volume: fd.get("volume"), qty: Money.parse(fd.get("qty")), damageQty: Money.parse(fd.get("damageQty")),
+          unitPriceAzn: Money.parse(fd.get("unitPriceAzn")), minQty: Money.parse(fd.get("minQty")), at: fd.get("at")
+        };
         try {
-          const r = await api("/api/warehouse/receipt", { method: "POST", body: JSON.stringify({
-            partyId: fd.get("partyId") ? Number(fd.get("partyId")) : null,
-            category: state.cat, manufacturer: fd.get("manufacturer"), name: fd.get("name"),
-            boxName: fd.get("boxName") || "", innerCount: Money.parse(fd.get("innerCount")),
-            volume: fd.get("volume"), qty: Money.parse(fd.get("qty")), damageQty: Money.parse(fd.get("damageQty")),
-            unitPriceAzn: Money.parse(fd.get("unitPriceAzn")), minQty: Money.parse(fd.get("minQty")), at: fd.get("at")
-          }) });
-          closeModal(); toast(`${t("damagePct")}: ${r.damagePercent}%`); render();
+          if (row) await api("/api/warehouse/stock/" + row.id, { method: "PUT", body: JSON.stringify(body) });
+          else {
+            const r = await api("/api/warehouse/receipt", { method: "POST", body: JSON.stringify(body) });
+            toast(`${t("damagePct")}: ${r.damagePercent}%`);
+          }
+          closeModal(); render();
         } catch (err) { toast(err.message, true); }
       };
     };
+    const showStock = (s) => {
+      if (!s) return;
+      const v = x => (x !== null && x !== undefined && x !== "") ? esc(x) : t("none");
+      const mny = moneyOf(s);
+      const m = openModal(`<h3>${esc(s.name || t("warehouse"))}</h3>
+        <div class="kv mt">
+          <div><span>${t("kind")}</span><b>${v(t(s.category))}</b></div>
+          <div><span>${t("owner")}</span><b>${v(s.owner)}</b></div>
+          <div><span>${t("itemName")}</span><b>${v(s.name)}</b></div>
+          <div><span>${t("manufacturer")}</span><b>${v(s.manufacturer)}</b></div>
+          <div><span>${t("boxName")}</span><b>${v(s.boxName)}</b></div>
+          <div><span>${t("inner")}</span><b>${v(s.innerCount)}</b></div>
+          <div><span>${t("volume")}</span><b>${v(s.volume)}</b></div>
+          <div><span>${t("qty")}</span><b>${v(s.receivedQty || s.qty)}</b></div>
+          <div><span>${t("remaining")}</span><b>${v(s.qty)}</b></div>
+          <div><span>${t("damage")}</span><b class="dmg">${v(s.damageQty ?? 0)}</b></div>
+          <div><span>${t("damagePct")}</span><b class="dmg">${v(s.damagePercent ?? 0)}%</b></div>
+          <div><span>${t("unit")}</span><b>${v(s.unitPriceAzn)} ₼</b></div>
+          <div><span>${t("total")}</span><b>${v(mny.totalAzn)} ₼</b></div>
+          <div><span>${t("damageAzn")}</span><b class="dmg">${v(mny.damageAzn)} ₼</b></div>
+          <div><span>${t("remainAzn")}</span><b>${v(mny.remainingAzn)} ₼</b></div>
+          <div><span>${t("minQty")}</span><b>${v(s.minQty)}</b></div>
+          <div><span>${t("lastReceipt")}</span><b>${v(s.lastAt)}</b></div>
+        </div>
+        <div class="row mt">
+          <button class="btn" id="hist">${t("date")}</button>
+          <button class="btn" id="ed">${t("edit")}</button>
+          <button class="btn danger" id="del">${t("delete")}</button>
+          <button class="btn ghost" id="cx">${t("close")}</button>
+        </div>`, true);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#hist").onclick = () => { closeModal(); showHistory(s); };
+      m.querySelector("#ed").onclick = () => { closeModal(); openStock(s); };
+      m.querySelector("#del").onclick = () => delStock(s.id);
+    };
+    root.querySelectorAll("tr[data-id]").forEach(tr => {
+      tr.onclick = () => showStock(stock.find(x => x.id == tr.dataset.id));
+    });
+    root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
+    root.querySelectorAll("[data-hist]").forEach(b => b.onclick = () => showHistory(stock.find(x => x.id == b.dataset.hist)));
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openStock(stock.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = () => delStock(b.dataset.del));
+    root.querySelector("#go-parties").onclick = () => { state.page = "parties"; render(); };
+    root.querySelector("#rc").onclick = () => openStock(null);
   }
 
   async function pageProduction() {
     const [parties, stock, orders, loans] = await Promise.all([
       api("/api/parties"), api("/api/warehouse/stock"), api("/api/production"), api("/api/warehouse/loans")
     ]);
+    const stockOpts = (sel) => stock.map(s =>
+      `<option value="${s.id}" ${sel == s.id ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`
+    ).join("");
     shell(`<div class="toolbar"><button class="btn" id="pr">${t("produce")}</button></div>
       <h3>${t("loans")}</h3>
       <div class="card table-card"><table><thead><tr>
@@ -867,181 +1253,513 @@
         <td>${esc(l.materialName)}</td><td>${esc(l.qty)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}
       </tbody></table></div>
       <h3 class="mt">${t("production")}</h3>
-      <div class="card table-card"><table><thead><tr><th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th><th>${t("output")}</th></tr></thead>
-      <tbody>${orders.map(o => `<tr><td>${esc(o.at)}</td><td>${esc(o.customer)}</td><td>${esc(o.productName)}</td><td>${esc(o.outputQty)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
-    root.querySelector("#pr").onclick = () => {
-      const m = openModal(`<h3>${t("produce")}</h3>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th><th>${t("output")}</th><th class="col-act"></th>
+      </tr></thead>
+      <tbody>${orders.map(o => `<tr>
+        <td>${esc(o.at)}</td><td>${esc(o.customer)}</td><td>${esc(o.productName)}</td><td>${esc(o.outputQty)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${o.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${o.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    const openProd = async (row) => {
+      let detail = null;
+      if (row) {
+        try { detail = await api("/api/production/" + row.id); }
+        catch (err) { toast(err.message, true); return; }
+      }
+      const mats = detail?.materials?.length ? detail.materials : [{ stockId: "", qty: 1 }];
+      const m = openModal(`<h3>${row ? t("edit") : t("produce")}</h3>
         <form id="prf" class="stack mt">
-          <label>${t("customer")}</label><select name="partyId">${parties.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+          <label>${t("customer")}</label>
+          <select name="partyId">${parties.map(p => `<option value="${p.id}" ${detail && detail.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
           <div class="grid2">
-            <div><label>${t("productName")}</label><input name="productName" value="Araq" required></div>
-            <div><label>${t("output")}</label><input name="outputQty" type="number" step="0.0001" value="5"></div>
+            <div><label>${t("productName")}</label><input name="productName" value="${esc(detail?.productName || "Araq")}" required></div>
+            <div><label>${t("output")}</label><input name="outputQty" type="number" step="0.0001" value="${esc(detail?.outputQty ?? 5)}"></div>
           </div>
           <label>${t("materials")}</label>
           <div id="lines"></div>
           <button type="button" class="btn ghost tiny" id="addm">+ ${t("materials")}</button>
-          <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+          <label>${t("date")}</label><input name="at" type="date" value="${esc(detail?.at || today())}">
           <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
         </form>`, true);
-      const addLine = () => {
+      const addLine = (line) => {
         const wrap = document.createElement("div");
         wrap.className = "grid2 mt";
-        wrap.innerHTML = `<select name="stockId">${stock.map(s => `<option value="${s.id}">${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("")}</select>
-          <input name="qty" type="number" step="0.0001" value="1" placeholder="${t("qty")}">`;
+        wrap.innerHTML = `<select name="stockId">${stockOpts(line?.stockId)}</select>
+          <input name="qty" type="number" step="0.0001" value="${esc(line?.qty ?? 1)}" placeholder="${t("qty")}">`;
         m.querySelector("#lines").appendChild(wrap);
       };
-      addLine();
-      m.querySelector("#addm").onclick = addLine;
+      mats.forEach(addLine);
+      m.querySelector("#addm").onclick = () => addLine({});
       m.querySelector("#cx").onclick = closeModal;
       m.querySelector("#prf").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
         const stockIds = fd.getAll("stockId");
         const qtys = fd.getAll("qty");
+        const body = {
+          partyId: Number(fd.get("partyId")), productName: fd.get("productName"),
+          outputQty: Money.parse(fd.get("outputQty")), at: fd.get("at"),
+          materials: stockIds.map((id, i) => ({ stockId: Number(id), qty: Money.parse(qtys[i]) }))
+        };
         try {
-          const r = await api("/api/production", { method: "POST", body: JSON.stringify({
-            partyId: Number(fd.get("partyId")), productName: fd.get("productName"),
-            outputQty: Money.parse(fd.get("outputQty")), at: fd.get("at"),
-            materials: stockIds.map((id, i) => ({ stockId: Number(id), qty: Money.parse(qtys[i]) }))
-          }) });
+          const r = row
+            ? await api("/api/production/" + row.id, { method: "PUT", body: JSON.stringify(body) })
+            : await api("/api/production", { method: "POST", body: JSON.stringify(body) });
           closeModal();
           toast(r.loans?.length ? `${t("loans")}: ${r.loans.map(x => x.qty + " " + x.materialName).join(", ")}` : "OK");
           render();
         } catch (err) { toast(err.message, true); }
       };
     };
+    root.querySelector("#pr").onclick = () => openProd(null);
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openProd(orders.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteProduction"))) return;
+      try { await api("/api/production/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
 
   async function pageFinished() {
     const [parties, rows] = await Promise.all([api("/api/parties"), api("/api/finished")]);
     shell(`<div class="toolbar"><button class="btn" id="add">${t("receiveFinished")}</button></div>
-      <div class="card table-card"><table><thead><tr><th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th></tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
-    root.querySelector("#add").onclick = () => {
-      const m = openModal(`<h3>${t("receiveFinished")}</h3><form id="ff" class="stack mt">
-        <label>${t("customer")}</label><select name="partyId">${parties.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
-        <label>${t("itemName")}</label><input name="name" required>
-        <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" required>
-        <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th>
+      </tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    const openFin = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("receiveFinished")}</h3><form id="ff" class="stack mt">
+        <label>${t("customer")}</label>
+        <select name="partyId">${parties.map(p => `<option value="${p.id}" ${row && row.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+        <label>${t("itemName")}</label><input name="name" value="${esc(row?.name || "")}" required>
+        <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
+        ${row ? "" : `<label>${t("date")}</label><input name="at" type="date" value="${today()}">`}
         <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
       m.querySelector("#cx").onclick = closeModal;
       m.querySelector("#ff").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
         try {
-          await api("/api/finished", { method: "POST", body: JSON.stringify({
-            partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty")), at: fd.get("at")
-          }) });
+          if (row) {
+            await api("/api/finished/" + row.id, { method: "PUT", body: JSON.stringify({
+              partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty"))
+            }) });
+          } else {
+            await api("/api/finished", { method: "POST", body: JSON.stringify({
+              partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty")), at: fd.get("at")
+            }) });
+          }
           closeModal(); render();
         } catch (err) { toast(err.message, true); }
       };
     };
+    root.querySelector("#add").onclick = () => openFin(null);
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openFin(rows.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteFinished"))) return;
+      try { await api("/api/finished/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
 
   async function pageReturns() {
     const [stock, rows] = await Promise.all([api("/api/warehouse/stock"), api("/api/returns")]);
+    const stockOpts = (sel) => stock.map(s => `<option value="${s.id}" ${sel == s.id ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("");
     shell(`<div class="toolbar"><button class="btn" id="add">${t("add")}</button></div>
-      <div class="card table-card"><table><thead><tr><th>${t("date")}</th><th>${t("itemName")}</th><th>${t("owner")}</th><th>${t("qty")}</th></tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${esc(r.at)}</td><td>${esc(r.name)}</td><td>${esc(r.owner)}</td><td>${esc(r.qty)}</td></tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
-    root.querySelector("#add").onclick = () => {
-      const m = openModal(`<h3>${t("returns")}</h3><form id="rf" class="stack mt">
-        <label>${t("itemName")}</label><select name="stockId">${stock.map(s => `<option value="${s.id}">${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("")}</select>
-        <label>${t("returnQty")}</label><input name="qty" type="number" step="0.0001" required>
-        <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("itemName")}</th><th>${t("owner")}</th><th>${t("qty")}</th><th class="col-act"></th>
+      </tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td>${esc(r.at)}</td><td>${esc(r.name)}</td><td>${esc(r.owner)}</td><td>${esc(r.qty)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    const openRet = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("returns")}</h3><form id="rf" class="stack mt">
+        <label>${t("itemName")}</label><select name="stockId">${stockOpts(row?.stockId)}</select>
+        <label>${t("returnQty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
+        <label>${t("date")}</label><input name="at" type="date" value="${esc(row?.at || today())}">
         <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
       m.querySelector("#cx").onclick = closeModal;
       m.querySelector("#rf").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const body = { stockId: Number(fd.get("stockId")), qty: Money.parse(fd.get("qty")), at: fd.get("at") };
         try {
-          await api("/api/returns", { method: "POST", body: JSON.stringify({
-            stockId: Number(fd.get("stockId")), qty: Money.parse(fd.get("qty")), at: fd.get("at")
-          }) });
+          if (row) await api("/api/returns/" + row.id, { method: "PUT", body: JSON.stringify(body) });
+          else await api("/api/returns", { method: "POST", body: JSON.stringify(body) });
           closeModal(); render();
         } catch (err) { toast(err.message, true); }
       };
     };
+    root.querySelector("#add").onclick = () => openRet(null);
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openRet(rows.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteReturn"))) return;
+      try { await api("/api/returns/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
 
   async function pageFactoryDebt() {
-    const rows = await api("/api/warehouse/factory-debt");
-    shell(`<div class="card table-card"><table><thead><tr>
-      <th>${t("itemName")}</th><th></th><th>${t("owner")}</th><th>${t("qty")}</th><th>${t("issuedAt")}</th>
-    </tr></thead><tbody>
-    ${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(t(r.category))}</td><td>${esc(r.owner)}</td>
-      <td>${esc(r.qty)}</td><td>${esc(r.issuedAt)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}
-    </tbody></table></div>`);
+    const [rows, stock] = await Promise.all([api("/api/warehouse/factory-debt"), api("/api/warehouse/stock")]);
+    shell(`<div class="toolbar"><button class="btn" id="add">${t("addDebt")}</button></div>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("itemName")}</th><th></th><th>${t("owner")}</th><th>${t("qty")}</th><th>${t("issuedAt")}</th><th class="col-act"></th>
+      </tr></thead><tbody>
+      ${rows.map(r => `<tr>
+        <td>${esc(r.name)}</td><td>${esc(t(r.category))}</td><td>${esc(r.owner)}</td>
+        <td>${esc(r.qty)}</td><td>${esc(r.issuedAt)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.stockId}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.stockId}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="6" class="empty">${t("empty")}</td></tr>`}
+      </tbody></table></div>`);
+    const openDebt = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("addDebt")}</h3><form id="df" class="stack mt">
+        ${row
+          ? `<p class="muted">${esc(row.owner)} — ${esc(row.name)}</p>`
+          : `<label>${t("itemName")}</label><select name="stockId">${stock.map(s => `<option value="${s.id}">${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("")}</select>`}
+        <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
+        <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+        ${row ? "" : `<label>${t("note")}</label><input name="note">`}
+        <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#df").onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          if (row) {
+            await api("/api/warehouse/factory-debt/" + row.stockId, { method: "PUT", body: JSON.stringify({
+              qty: Money.parse(fd.get("qty")), at: fd.get("at")
+            }) });
+          } else {
+            await api("/api/warehouse/factory-debt", { method: "POST", body: JSON.stringify({
+              stockId: Number(fd.get("stockId")), qty: Money.parse(fd.get("qty")), at: fd.get("at"), note: fd.get("note")
+            }) });
+          }
+          closeModal(); render();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+    root.querySelector("#add").onclick = () => openDebt(null);
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openDebt(rows.find(x => x.stockId == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteDebt"))) return;
+      try { await api("/api/warehouse/factory-debt/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
   }
 
   async function pageSales() {
     const parties = await api("/api/parties");
-    shell(`<div class="toolbar">
-        <label>${t("customer")}</label>
-        <select id="pid"><option value="">${t("all")}</option>${parties.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
-        <button class="btn" id="go">${t("apply")}</button>
+    let stock = [];
+    const f = { partyId: "", from: "", to: "", q: "" };
+    shell(`<div class="toolbar"><button class="btn" id="ns">${t("newSale")}</button></div>
+      <h3>${t("inStock")}</h3>
+      <div id="st-box"></div>
+      <h3 class="mt">${t("history")}</h3>
+      <div class="toolbar filters">
+        <div><label>${t("customer")}</label>
+          <select id="sa-pid"><option value="">${t("all")}</option>${parties.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select>
+        </div>
+        <div><label>${t("fromDate")}</label><input id="sa-from" type="date"></div>
+        <div><label>${t("toDate")}</label><input id="sa-to" type="date"></div>
+        <div class="grow"><label>${t("search")}</label><input id="sa-q" placeholder="${esc(t("itemName") + " / " + t("customer"))}" autocomplete="off"></div>
+        <button class="btn" id="sa-go">${t("apply")}</button>
+        <button class="btn ghost" type="button" id="sa-reset">${t("reset")}</button>
       </div>
-      <div id="box"></div>`);
-    const load = async () => {
-      const pid = root.querySelector("#pid").value;
-      const rows = await api("/api/finished" + (pid ? "?partyId=" + pid : ""));
-      root.querySelector("#box").innerHTML = `<div class="card table-card"><table><thead><tr>
-        <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th></th></tr></thead>
-        <tbody>${rows.map(r => `<tr><td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td>
-          <td><button class="btn tiny" data-s="${r.id}">${t("sell")}</button></td></tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}
-        </tbody></table></div>`;
-      root.querySelectorAll("[data-s]").forEach(b => b.onclick = () => {
-        const m = openModal(`<h3>${t("sell")}</h3><form id="sf" class="stack mt">
-          <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" required>
-          <label>${t("date")}</label><input name="at" type="date" value="${today()}">
-          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
-        m.querySelector("#cx").onclick = closeModal;
-        m.querySelector("#sf").onsubmit = async e => {
-          e.preventDefault();
-          const fd = new FormData(e.target);
-          try {
-            await api("/api/finished/sell", { method: "POST", body: JSON.stringify({
-              finishedId: Number(b.dataset.s), qty: Money.parse(fd.get("qty")), at: fd.get("at")
-            }) });
-            closeModal(); load();
-          } catch (err) { toast(err.message, true); }
-        };
+      <p class="muted" id="sa-tot"></p>
+      <div id="hi-box"></div>`);
+    const readF = () => {
+      f.partyId = root.querySelector("#sa-pid").value;
+      f.from = root.querySelector("#sa-from").value;
+      f.to = root.querySelector("#sa-to").value;
+      f.q = root.querySelector("#sa-q").value.trim();
+    };
+    const paintStock = () => {
+      root.querySelector("#st-box").innerHTML = `<div class="card table-card"><table><thead><tr>
+        <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th></tr></thead>
+        <tbody>${stock.map(r => `<tr>
+          <td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td>
+          <td class="col-act"><button class="btn tiny" data-s="${r.id}">${t("sell")}</button></td>
+        </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`;
+      root.querySelectorAll("[data-s]").forEach(b => b.onclick = () => openSale(null, Number(b.dataset.s)));
+    };
+    const paintHist = (data) => {
+      const rows = data.rows || [];
+      root.querySelector("#sa-tot").textContent = `${t("soldQty")}: ${data.totalQty ?? 0}`;
+      root.querySelector("#hi-box").innerHTML = `<div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th>${t("note")}</th><th class="col-act"></th>
+      </tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <td>${esc(r.at)}</td><td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td><td>${esc(r.note)}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="6" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`;
+      root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openSale(rows.find(x => x.id == b.dataset.ed)));
+      root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+        if (!await confirmDialog(t("askDeleteSale"))) return;
+        try { await api("/api/finished/sales/" + b.dataset.del, { method: "DELETE" }); await refresh(); }
+        catch (err) { toast(err.message, true); }
       });
     };
-    root.querySelector("#go").onclick = load;
-    await load();
+    const loadStock = async () => {
+      stock = await api("/api/finished");
+      paintStock();
+    };
+    const loadHist = async () => {
+      readF();
+      const qs = new URLSearchParams();
+      if (f.partyId) qs.set("partyId", f.partyId);
+      if (f.from) qs.set("from", f.from);
+      if (f.to) qs.set("to", f.to);
+      if (f.q) qs.set("q", f.q);
+      const data = await api("/api/finished/sales" + (qs.toString() ? "?" + qs : ""));
+      paintHist(data);
+    };
+    const refresh = async () => { await loadStock(); await loadHist(); };
+    const openSale = (row, finishedId) => {
+      const fid = row ? row.finishedId : finishedId;
+      const m = openModal(`<h3>${row ? t("edit") : t("sell")}</h3><form id="sf" class="stack mt">
+        ${row
+          ? `<p class="muted">${esc(row.owner)} — ${esc(row.name)}</p>`
+          : `<label>${t("itemName")}</label><select name="finishedId">${stock.map(s => `<option value="${s.id}" ${s.id == fid ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("")}</select>`}
+        <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
+        <label>${t("date")}</label><input name="at" type="date" value="${esc(row?.at || today())}">
+        <label>${t("note")}</label><input name="note" value="${esc(row?.note || "")}">
+        <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#sf").onsubmit = async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          if (row) {
+            await api("/api/finished/sales/" + row.id, { method: "PUT", body: JSON.stringify({
+              qty: Money.parse(fd.get("qty")), at: fd.get("at"), note: fd.get("note")
+            }) });
+          } else {
+            await api("/api/finished/sell", { method: "POST", body: JSON.stringify({
+              finishedId: Number(fd.get("finishedId") || fid), qty: Money.parse(fd.get("qty")), at: fd.get("at"), note: fd.get("note")
+            }) });
+          }
+          closeModal(); await refresh();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+    root.querySelector("#ns").onclick = () => {
+      if (!stock.length) { toast(t("empty"), true); return; }
+      openSale(null);
+    };
+    const apply = async () => { await loadHist(); };
+    root.querySelector("#sa-go").onclick = apply;
+    root.querySelector("#sa-pid").onchange = apply;
+    root.querySelector("#sa-from").onchange = apply;
+    root.querySelector("#sa-to").onchange = apply;
+    root.querySelector("#sa-reset").onclick = async () => {
+      root.querySelector("#sa-pid").value = "";
+      root.querySelector("#sa-from").value = "";
+      root.querySelector("#sa-to").value = "";
+      root.querySelector("#sa-q").value = "";
+      await loadHist();
+    };
+    root.querySelector("#sa-q").oninput = debounce(apply, 220);
+    await refresh();
+  }
+
+  function statsChart(d) {
+    const series = d.series || [];
+    if (!series.length || !series[0].points?.length) {
+      return `<div class="chart-card card"><div class="k">${t("chart")}</div><p class="muted">${t("empty")}</p></div>`;
+    }
+    const pts = series[0].points;
+    const n = pts.length;
+    const dual = series.length > 1;
+    const max = Math.max(1, ...series.flatMap(s => s.points.map(p => Number(p.totalQepik) || 0)));
+    const W = Math.max(720, n * (dual ? 48 : 30));
+    const H = 300, L = 52, R = 16, T = 16, B = 40;
+    const pw = W - L - R, ph = H - T - B;
+    const gw = pw / n;
+    const ticks = 4;
+    const yx = q => T + ph - (q / max) * ph;
+    const fmt = q => {
+      const azn = q / 100;
+      if (azn >= 1000) return (azn / 1000).toFixed(azn >= 10000 ? 0 : 1).replace(/\.0$/, "") + "k";
+      return String(Math.round(azn));
+    };
+    const labelAt = p => {
+      if (d.grain === "month") {
+        const mo = Number(String(p.at || "").split("-")[1] || "1");
+        return t("m" + mo);
+      }
+      if (d.preset === "week" || n <= 7) {
+        const dt = new Date(p.at + "T00:00:00");
+        return t("wd" + ((((dt.getDay() + 6) % 7) + 1)));
+      }
+      return String(Number(String(p.at || "").slice(-2)));
+    };
+    let grid = "";
+    for (let i = 0; i <= ticks; i++) {
+      const q = Math.round(max * i / ticks);
+      const y = yx(q);
+      grid += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" class="cg"/><text x="${L - 8}" y="${y + 4}" class="ct" text-anchor="end">${fmt(q)}</text>`;
+    }
+    let bars = "";
+    if (dual) {
+      const bw = Math.max(7, gw * 0.32);
+      const colors = ["#0f766e", "#4338ca"];
+      series.forEach((s, si) => {
+        s.points.forEach((p, i) => {
+          const q = Number(p.totalQepik) || 0;
+          const h = (q / max) * ph;
+          const x = L + i * gw + gw * 0.16 + si * (bw + 5);
+          const y = T + ph - h;
+          bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h, q ? 2 : 0).toFixed(1)}" rx="3" fill="${colors[si]}"><title>${esc(s.label)} · ${esc(labelAt(p))}: ${esc(p.totalAzn)} ₼</title></rect>`;
+        });
+      });
+    } else {
+      const bw = Math.max(7, gw * 0.58);
+      const stack = [
+        ["expenseQepik", "expenseAzn", "#0f766e", "expenses"],
+        ["payrollQepik", "payrollAzn", "#4338ca", "payroll"],
+        ["staffQepik", "staffAzn", "#c2410c", "staff"]
+      ];
+      pts.forEach((p, i) => {
+        const x = L + i * gw + (gw - bw) / 2;
+        let acc = 0;
+        stack.forEach(([qk, ak, col, key]) => {
+          const q = Number(p[qk]) || 0;
+          if (!q) return;
+          const h = (q / max) * ph;
+          const y = T + ph - ((acc + q) / max) * ph;
+          bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h, 1).toFixed(1)}" fill="${col}"><title>${esc(labelAt(p))} · ${esc(t(key))}: ${esc(p[ak])} ₼</title></rect>`;
+          acc += q;
+        });
+      });
+    }
+    const step = n > 16 ? Math.ceil(n / 12) : 1;
+    const xlabels = pts.map((p, i) => {
+      if (i % step !== 0 && i !== n - 1) return "";
+      const x = L + i * gw + gw / 2;
+      return `<text x="${x.toFixed(1)}" y="${H - 14}" class="ct" text-anchor="middle">${esc(labelAt(p))}</text>`;
+    }).join("");
+    const legend = dual
+      ? series.map((s, i) => `<span><i class="sw" style="background:${i ? "#4338ca" : "#0f766e"}"></i>${esc(s.label)}</span>`).join("")
+      : `<span><i class="sw" style="background:#0f766e"></i>${t("expenses")}</span>
+         <span><i class="sw" style="background:#4338ca"></i>${t("payroll")}</span>
+         <span><i class="sw" style="background:#c2410c"></i>${t("staff")}</span>`;
+    return `<div class="chart-card card">
+      <div class="chart-head"><div class="k">${t("chart")}</div><div class="chart-legend">${legend}</div></div>
+      <div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${t("chart")}">${grid}${bars}${xlabels}</svg></div>
+    </div>`;
   }
 
   async function pageStats() {
-    const data = await api("/api/stats?preset=month");
+    const now = new Date();
+    const f = {
+      preset: "month",
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      year2: "",
+      from: "",
+      to: ""
+    };
+    const yearOpts = () => {
+      const ys = [];
+      for (let y = now.getFullYear(); y >= now.getFullYear() - 8; y--) ys.push(y);
+      return ys;
+    };
+    const qs = () => {
+      const p = new URLSearchParams();
+      p.set("preset", f.preset);
+      p.set("year", String(f.year));
+      p.set("month", String(f.month));
+      if (f.preset === "year" && f.year2 && Number(f.year2) !== f.year) p.set("year2", f.year2);
+      if (f.preset === "custom") {
+        if (f.from) p.set("from", f.from);
+        if (f.to) p.set("to", f.to);
+      }
+      return "?" + p.toString();
+    };
     const paint = (d) => {
+      if (d.year) f.year = d.year;
+      if (d.month) f.month = d.month;
+      const ys = yearOpts();
+      const monthVal = `${String(f.year).padStart(4, "0")}-${String(f.month).padStart(2, "0")}`;
+      const extra = f.preset === "month"
+        ? `<div><label>${t("month")}</label><input type="month" id="st-month" value="${esc(monthVal)}"></div>`
+        : f.preset === "year"
+          ? `<div><label>${t("year")}</label><select id="st-y">${ys.map(y => `<option value="${y}" ${y === f.year ? "selected" : ""}>${y}</option>`).join("")}</select></div>
+             <div><label>${t("compareYear")}</label><select id="st-y2"><option value="">${t("none")}</option>${ys.map(y => `<option value="${y}" ${String(y) === String(f.year2) ? "selected" : ""}>${y}</option>`).join("")}</select></div>`
+          : f.preset === "custom"
+            ? `<div><label>${t("fromDate")}</label><input type="date" id="fr" value="${esc(f.from || d.from)}"></div>
+               <div><label>${t("toDate")}</label><input type="date" id="to" value="${esc(f.to || d.to)}"></div>
+               <button class="btn" id="go">${t("apply")}</button>`
+            : "";
+      const dual = (d.series || []).length > 1;
+      const cards = dual
+        ? `<div class="card click" id="drill"><div class="k">${esc(d.series[0].label)} · ${t("total")}</div><div class="v">${esc(d.series[0].totals.totalAzn)} ₼</div></div>
+           <div class="card"><div class="k">${esc(d.series[1].label)} · ${t("total")}</div><div class="v">${esc(d.series[1].totals.totalAzn)} ₼</div></div>
+           <div class="card"><div class="k">${esc(d.series[0].label)} · ${t("expenses")}</div><div class="v">${esc(d.series[0].totals.expenseAzn)} ₼</div></div>
+           <div class="card"><div class="k">${esc(d.series[1].label)} · ${t("expenses")}</div><div class="v">${esc(d.series[1].totals.expenseAzn)} ₼</div></div>`
+        : `<div class="card click" id="drill"><div class="k">${t("total")}</div><div class="v">${esc(d.totalAzn)} ₼</div></div>
+           <div class="card"><div class="k">${t("expenses")}</div><div class="v">${esc(d.expenseAzn)} ₼</div></div>
+           <div class="card"><div class="k">${t("payroll")}</div><div class="v">${esc(d.payrollAzn)} ₼</div></div>
+           <div class="card"><div class="k">${t("staff")}</div><div class="v">${esc(d.staffAzn)} ₼</div></div>`;
       shell(`<div class="toolbar">
-          <button class="btn ghost" data-p="week">${t("week")}</button>
-          <button class="btn ghost" data-p="month">${t("monthP")}</button>
-          <button class="btn ghost" data-p="year">${t("yearP")}</button>
-          <input type="date" id="fr" value="${esc(d.from)}"><input type="date" id="to" value="${esc(d.to)}">
-          <button class="btn" id="go">${t("custom")}</button>
+          <button class="btn ghost ${f.preset === "week" ? "on" : ""}" data-p="week">${t("week")}</button>
+          <button class="btn ghost ${f.preset === "month" ? "on" : ""}" data-p="month">${t("monthP")}</button>
+          <button class="btn ghost ${f.preset === "year" ? "on" : ""}" data-p="year">${t("yearP")}</button>
+          <button class="btn ghost ${f.preset === "custom" ? "on" : ""}" data-p="custom">${t("custom")}</button>
         </div>
-        <div class="cards">
-          <div class="card click" id="drill"><div class="k">${t("total")}</div><div class="v">${esc(d.totalAzn)} ₼</div></div>
-          <div class="card"><div class="k">${t("expenses")}</div><div class="v">${esc(d.expenseAzn)} ₼</div></div>
-          <div class="card"><div class="k">${t("payroll")}</div><div class="v">${esc(d.payrollAzn)} ₼</div></div>
-          <div class="card"><div class="k">${t("staff")}</div><div class="v">${esc(d.staffAzn)} ₼</div></div>
-        </div>
+        ${extra ? `<div class="toolbar filters">${extra}</div>` : ""}
+        <div class="cards">${cards}</div>
+        ${statsChart(d)}
         <p class="muted">${esc(d.from)} — ${esc(d.to)}</p>`);
-      root.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => paint(await api("/api/stats?preset=" + b.dataset.p)));
-      root.querySelector("#go").onclick = async () => {
-        paint(await api(`/api/stats?from=${root.querySelector("#fr").value}&to=${root.querySelector("#to").value}`));
+      root.querySelectorAll("[data-p]").forEach(b => b.onclick = () => {
+        f.preset = b.dataset.p;
+        if (f.preset !== "year") f.year2 = "";
+        load();
+      });
+      const monthEl = root.querySelector("#st-month");
+      if (monthEl) monthEl.onchange = () => {
+        const [yy, mm] = monthEl.value.split("-");
+        f.year = Number(yy); f.month = Number(mm); load();
       };
-      root.querySelector("#drill").onclick = () => {
+      const yEl = root.querySelector("#st-y");
+      const y2El = root.querySelector("#st-y2");
+      if (yEl) yEl.onchange = () => { f.year = Number(yEl.value); load(); };
+      if (y2El) y2El.onchange = () => { f.year2 = y2El.value; load(); };
+      root.querySelector("#go")?.addEventListener("click", () => {
+        f.from = root.querySelector("#fr").value;
+        f.to = root.querySelector("#to").value;
+        load();
+      });
+      root.querySelector("#drill")?.addEventListener("click", () => {
         openModal(`<h3>${t("drill")}</h3>
           <table><thead><tr><th>${t("date")}</th><th></th><th>${t("itemName")}</th><th>${t("total")}</th><th>${t("note")}</th></tr></thead>
-          <tbody>${d.lines.map(l => `<tr><td>${esc(l.at)}</td><td>${esc(l.kind)}</td><td>${esc(l.title)}</td>
+          <tbody>${(d.lines || []).map(l => `<tr><td>${esc(l.at)}</td><td>${esc(l.kind)}</td><td>${esc(l.title)}</td>
             <td class="money">${esc(l.amountAzn)}</td><td>${esc(l.note)}</td></tr>`).join("") || `<tr><td colspan="5">${t("empty")}</td></tr>`}</tbody></table>
           <div class="mt"><button class="btn ghost" id="cx">${t("close")}</button></div>`, true);
         modalRoot.querySelector("#cx").onclick = closeModal;
-      };
+      });
     };
-    paint(data);
+    const load = async () => paint(await api("/api/stats" + qs()));
+    await load();
   }
 
   async function pageUsers() {
@@ -1107,7 +1825,7 @@
       if (state.screen === "factory") return factoryView();
       const pages = {
         dash: pageDash, employees: pageEmployees, payroll: pagePayroll, staff: pageStaff,
-        expenses: pageExpenses, customers: pageCustomers, warehouse: pageWarehouse,
+        expenses: pageExpenses, customers: pageCustomers, parties: pageParties, warehouse: pageWarehouse,
         production: pageProduction, finished: pageFinished, returns: pageReturns,
         factoryDebt: pageFactoryDebt, sales: pageSales, stats: pageStats,
         users: pageUsers, factories: pageFactories

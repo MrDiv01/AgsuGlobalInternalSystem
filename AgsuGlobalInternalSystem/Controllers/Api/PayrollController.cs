@@ -168,6 +168,7 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         existing.DailyRateQepik = daily;
         existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
         existing.AssignedQepik = assigned;
+        if (mode == PayMode.Daily) existing.PeriodStart = new DateTime(1900, 1, 1);
         await Db.SaveChangesAsync();
         return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
     });
@@ -184,6 +185,7 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         existing.DailyRateQepik = daily;
         existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
         existing.AssignedQepik = assigned;
+        if (mode == PayMode.Daily) existing.PeriodStart = new DateTime(1900, 1, 1);
         await Db.SaveChangesAsync();
         return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
     });
@@ -205,7 +207,7 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
             return BadRequest(new { message = "İşçi tapılmadı." });
         var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == dto.EmployeeId);
         if (assignment is null) return BadRequest(new { message = "Əvvəlcə maaş təyin edin." });
-        TouchPeriod(assignment, dto.PaidAt, dto.IsNewMonth);
+        TouchPeriod(assignment, dto.PaidAt, dto.IsNewMonth && assignment.Mode == PayMode.Monthly);
         var cash = Money.FromAzn(dto.CashAzn).Qepik;
         var unit = Money.FromAzn(dto.ProductUnitAzn).Qepik;
         var inKind = LedgerCalculator.LineTotal(unit, dto.ProductQty);

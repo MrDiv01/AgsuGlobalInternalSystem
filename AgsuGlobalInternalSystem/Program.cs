@@ -55,13 +55,28 @@ using (var scope = app.Services.CreateScope())
             ALTER TABLE SalaryPayments ADD IsAdvance bit NOT NULL CONSTRAINT DF_SalaryPayments_IsAdvance DEFAULT 0;
         IF COL_LENGTH('SalaryAssignments', 'PeriodStart') IS NULL
             ALTER TABLE SalaryAssignments ADD PeriodStart datetime2 NOT NULL CONSTRAINT DF_SalaryAssignments_PeriodStart DEFAULT '19000101';
-        UPDATE SalaryAssignments SET PeriodStart = '19000101' WHERE PeriodStart > '19000101';
+        UPDATE SalaryAssignments SET PeriodStart = '19000101' WHERE Mode = 2 AND PeriodStart > '19000101';
+        IF COL_LENGTH('CustomerDeals', 'Phone') IS NULL
+            ALTER TABLE CustomerDeals ADD Phone nvarchar(40) NOT NULL CONSTRAINT DF_CustomerDeals_Phone DEFAULT '';
+        IF COL_LENGTH('CustomerDeals', 'Email') IS NULL
+            ALTER TABLE CustomerDeals ADD Email nvarchar(180) NOT NULL CONSTRAINT DF_CustomerDeals_Email DEFAULT '';
+        IF COL_LENGTH('CustomerDeals', 'Fin') IS NULL
+            ALTER TABLE CustomerDeals ADD Fin nvarchar(7) NOT NULL CONSTRAINT DF_CustomerDeals_Fin DEFAULT '';
+        IF COL_LENGTH('CustomerDeals', 'Serial') IS NULL
+            ALTER TABLE CustomerDeals ADD Serial nvarchar(40) NOT NULL CONSTRAINT DF_CustomerDeals_Serial DEFAULT '';
+        IF COL_LENGTH('CustomerDeals', 'IdCardPath') IS NULL
+            ALTER TABLE CustomerDeals ADD IdCardPath nvarchar(260) NULL;
+        IF COL_LENGTH('StockMoves', 'ProductionOrderId') IS NULL
+            ALTER TABLE StockMoves ADD ProductionOrderId int NULL;
+        IF COL_LENGTH('WarehouseLoans', 'ProductionOrderId') IS NULL
+            ALTER TABLE WarehouseLoans ADD ProductionOrderId int NULL;
         """);
     await DbSeeder.SeedAsync(db);
     await DbSeeder.CollapseSalaryAssignmentsAsync(db);
     await DbSeeder.MigrateAssignmentAdvancesAsync(db);
     var web = scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>();
     Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "invoices"));
+    Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "idcards"));
 }
 
 if (!app.Environment.IsDevelopment())

@@ -122,8 +122,13 @@ public class CustomerDeal
     public Factory Factory { get; set; } = null!;
     public DateTime DealDate { get; set; }
     public string CustomerName { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Fin { get; set; } = "";
+    public string Serial { get; set; } = "";
     public string ProductName { get; set; } = "";
     public string? InvoicePath { get; set; }
+    public string? IdCardPath { get; set; }
     public long TotalQepik { get; set; }
     public long OfficialPaidQepik { get; set; }
     public long UnofficialPaidQepik { get; set; }
@@ -215,6 +220,7 @@ public class StockMove
     public DateTime At { get; set; }
     public string Note { get; set; } = "";
     public int? IssueMoveId { get; set; }
+    public int? ProductionOrderId { get; set; }
 }
 
 public class WarehouseLoan
@@ -230,6 +236,7 @@ public class WarehouseLoan
     public decimal Qty { get; set; }
     public decimal OpenQty { get; set; }
     public DateTime At { get; set; }
+    public int? ProductionOrderId { get; set; }
 }
 
 public class ProductionOrder

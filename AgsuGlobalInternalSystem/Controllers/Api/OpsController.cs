@@ -114,7 +114,36 @@ public class PartiesController(AppDbContext db) : FactoryApiController(db)
         var p = new Party { FactoryId = fid, Name = dto.Name.Trim(), Phone = dto.Phone?.Trim() ?? "", Note = dto.Note?.Trim() ?? "" };
         Db.Parties.Add(p);
         await Db.SaveChangesAsync();
-        return Ok(new { p.Id, p.Name });
+        return Ok(new { p.Id, p.Name, p.Phone, p.Note });
+    });
+
+    [HttpPut("{id:int}")]
+    public Task<IActionResult> Update(int id, PartyIn dto) => RequireFactory(async fid =>
+    {
+        var p = await Db.Parties.FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == fid);
+        if (p is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(dto.Name)) return BadRequest(new { message = "Müştəri adı məcburidir." });
+        p.Name = dto.Name.Trim();
+        p.Phone = dto.Phone?.Trim() ?? "";
+        p.Note = dto.Note?.Trim() ?? "";
+        p.IsActive = true;
+        await Db.SaveChangesAsync();
+        return Ok(new { p.Id, p.Name, p.Phone, p.Note });
+    });
+
+    [HttpDelete("{id:int}")]
+    public Task<IActionResult> Delete(int id) => RequireFactory(async fid =>
+    {
+        var p = await Db.Parties.FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == fid);
+        if (p is null) return NotFound();
+        var used = await Db.RawStocks.AnyAsync(s => s.PartyId == id)
+            || await Db.ProductionOrders.AnyAsync(s => s.PartyId == id)
+            || await Db.FinishedStocks.AnyAsync(s => s.PartyId == id)
+            || await Db.WarehouseLoans.AnyAsync(s => s.BorrowerPartyId == id || s.LenderPartyId == id);
+        if (used) p.IsActive = false;
+        else Db.Parties.Remove(p);
+        await Db.SaveChangesAsync();
+        return Ok(new { ok = true });
     });
 }
 
@@ -130,7 +159,23 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
         var q = Db.RawStocks.Include(s => s.Party).Where(s => s.FactoryId == fid);
         if (Enum.TryParse<MaterialCategory>(category, true, out var cat)) q = q.Where(s => s.Category == cat);
         var rows = await q.OrderBy(s => s.Category).ThenBy(s => s.Name).ToListAsync();
-        return Ok(rows.Select(s => Map(s)));
+        var ids = rows.Select(s => s.Id).ToList();
+        var receipts = ids.Count == 0
+            ? []
+            : await Db.StockMoves
+                .Where(m => m.FactoryId == fid && m.Type == StockMoveType.Receipt && m.StockId != null && ids.Contains(m.StockId.Value))
+                .Select(m => new { m.StockId, m.Qty, m.DamageQty, m.At })
+                .ToListAsync();
+        var byStock = receipts.GroupBy(m => m.StockId!.Value).ToDictionary(g => g.Key, g => g.ToList());
+        return Ok(rows.Select(s =>
+        {
+            var recs = byStock.GetValueOrDefault(s.Id);
+            var dmg = recs?.Sum(x => x.DamageQty) ?? 0;
+            var gross = recs?.Sum(x => x.Qty + x.DamageQty) ?? 0;
+            var last = recs?.OrderByDescending(x => x.At).FirstOrDefault();
+            var pct = gross > 0 ? decimal.Round(dmg * 100m / gross, 4, MidpointRounding.AwayFromZero) : 0;
+            return Map(s, dmg, pct, last?.At, gross);
+        }));
     });
 
     [HttpPost("receipt")]
@@ -150,6 +195,95 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
             });
         }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpPut("stock/{id:int}")]
+    public Task<IActionResult> Update(int id, ReceiptIn dto) => RequireFactory(async fid =>
+    {
+        if (!Enum.TryParse<MaterialCategory>(dto.Category, true, out var cat))
+            return BadRequest(new { message = "Kateqoriya yanlışdır." });
+        try
+        {
+            var s = await engine.UpdateAsync(fid, id, dto.PartyId, cat, dto.Manufacturer ?? "", dto.Name ?? "",
+                dto.BoxName ?? "", dto.InnerCount, dto.Volume ?? "", dto.Qty, dto.DamageQty, dto.UnitPriceAzn, dto.MinQty, dto.At);
+            return Ok(new { s.Id, qty = s.Qty });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("stock/{id:int}")]
+    public Task<IActionResult> Delete(int id) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.DeleteAsync(fid, id);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpGet("stock/{id:int}/history")]
+    public Task<IActionResult> History(int id) => RequireFactory(async fid =>
+    {
+        var stock = await Db.RawStocks.Include(s => s.Party).FirstOrDefaultAsync(s => s.Id == id && s.FactoryId == fid);
+        if (stock is null) return NotFound();
+        var moves = await Db.StockMoves.Where(m => m.FactoryId == fid && m.StockId == id)
+            .OrderByDescending(m => m.At).ThenByDescending(m => m.Id).ToListAsync();
+        var loans = await Db.WarehouseLoans.Include(x => x.Borrower).Include(x => x.Lender)
+            .Where(x => x.FactoryId == fid && x.Category == stock.Category && x.MaterialName == stock.Name)
+            .ToListAsync();
+        var orders = await Db.ProductionOrders.Include(x => x.Party)
+            .Where(x => x.FactoryId == fid).ToListAsync();
+
+        var rows = moves.Select(m =>
+        {
+            string kind;
+            string reason = m.Note ?? "";
+            string? to = null;
+            if (m.Type == StockMoveType.Receipt) kind = "Receipt";
+            else if (m.Type == StockMoveType.Return) kind = "Return";
+            else if (m.Type == StockMoveType.Issue)
+            {
+                var loan = loans.FirstOrDefault(l =>
+                    l.At.Date == m.At.Date && l.LenderPartyId == stock.PartyId && l.Qty == m.Qty);
+                if (loan is not null || reason.Contains("borc", StringComparison.OrdinalIgnoreCase))
+                {
+                    kind = "Loan";
+                    to = loan?.Borrower.Name;
+                    if (string.IsNullOrWhiteSpace(reason) || reason == "Anbar borcu ilə məxaric")
+                        reason = to is null ? "Anbar borcu" : $"Borca verildi — {to}";
+                }
+                else
+                {
+                    kind = "Issue";
+                    var sameDay = orders.Where(o => o.At.Date == m.At.Date).ToList();
+                    if ((string.IsNullOrWhiteSpace(reason) || reason == "İstehsalat məxarici") && sameDay.Count == 1)
+                        reason = $"İstehsalat — {sameDay[0].ProductName} ({sameDay[0].Party.Name})";
+                    else if (string.IsNullOrWhiteSpace(reason))
+                        reason = "İstehsalat məxarici";
+                }
+            }
+            else kind = m.Type.ToString();
+
+            return new
+            {
+                m.Id,
+                type = kind,
+                qty = m.Qty,
+                at = m.At.ToString("yyyy-MM-dd"),
+                reason,
+                to,
+                note = m.Note
+            };
+        }).ToList();
+
+        return Ok(new
+        {
+            id = stock.Id,
+            name = stock.Name,
+            owner = stock.Party?.Name,
+            rows
+        });
     });
 
     [HttpGet("loans")]
@@ -188,28 +322,79 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
                 category = s.Category.ToString(),
                 owner = s.Party?.Name,
                 qty = open,
+                stockQty = s.Qty,
                 issuedAt = lastIssue?.At.ToString("yyyy-MM-dd")
             });
         }
         return Ok(list);
     });
 
-    private static object Map(RawStock s) => new
+    public record DebtIn(int StockId, decimal Qty, DateTime At, string? Note);
+    public record DebtEdit(decimal Qty, DateTime At);
+
+    [HttpPost("factory-debt")]
+    public Task<IActionResult> CreateDebt(DebtIn dto) => RequireFactory(async fid =>
     {
-        s.Id,
-        partyId = s.PartyId,
-        owner = s.Party?.Name ?? "—",
-        category = s.Category.ToString(),
-        s.Manufacturer,
-        s.Name,
-        s.BoxName,
-        innerCount = s.InnerCount,
-        s.Volume,
-        unitPriceAzn = Money.FromQepik(s.UnitPriceQepik).ToAznString(),
-        qty = s.Qty,
-        minQty = s.MinQty,
-        low = s.MinQty > 0 && s.Qty <= s.MinQty
-    };
+        try
+        {
+            await engine.IssueAsync(fid, dto.StockId, dto.Qty, dto.At, dto.Note ?? "Zavod borcu");
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpPut("factory-debt/{stockId:int}")]
+    public Task<IActionResult> UpdateDebt(int stockId, DebtEdit dto) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.SetOpenIssueAsync(fid, stockId, dto.Qty, dto.At);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("factory-debt/{stockId:int}")]
+    public Task<IActionResult> DeleteDebt(int stockId) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.CloseDebtAsync(fid, stockId, DateTime.Today);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    private static object Map(RawStock s, decimal damageQty = 0, decimal damagePercent = 0, DateTime? lastAt = null, decimal receivedQty = 0)
+    {
+        var say = receivedQty > 0 ? receivedQty : s.Qty;
+        var totalQ = LedgerCalculator.LineTotal(s.UnitPriceQepik, say);
+        var damageQ = LedgerCalculator.LineTotal(s.UnitPriceQepik, damageQty);
+        var remainQ = checked(totalQ - damageQ);
+        return new
+        {
+            s.Id,
+            partyId = s.PartyId,
+            owner = s.Party?.Name ?? "—",
+            category = s.Category.ToString(),
+            s.Manufacturer,
+            s.Name,
+            s.BoxName,
+            innerCount = s.InnerCount,
+            s.Volume,
+            unitPriceAzn = Money.FromQepik(s.UnitPriceQepik).ToAznString(),
+            totalAzn = Money.FromQepik(totalQ).ToAznString(),
+            damageAzn = Money.FromQepik(damageQ).ToAznString(),
+            remainingAzn = Money.FromQepik(remainQ).ToAznString(),
+            qty = s.Qty,
+            minQty = s.MinQty,
+            damageQty,
+            damagePercent,
+            receivedQty,
+            lastAt = lastAt?.ToString("yyyy-MM-dd"),
+            low = s.MinQty > 0 && s.Qty <= s.MinQty
+        };
+    }
 }
 
 [Route("api/production")]
@@ -222,10 +407,11 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
     public Task<IActionResult> List() => RequireFactory(async fid =>
     {
         var rows = await Db.ProductionOrders.Include(x => x.Party).Where(x => x.FactoryId == fid)
-            .OrderByDescending(x => x.At).ToListAsync();
+            .OrderByDescending(x => x.At).ThenByDescending(x => x.Id).ToListAsync();
         return Ok(rows.Select(x => new
         {
             x.Id,
+            partyId = x.PartyId,
             customer = x.Party.Name,
             x.ProductName,
             outputQty = x.OutputQty,
@@ -233,16 +419,46 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
         }));
     });
 
+    [HttpGet("{id:int}")]
+    public Task<IActionResult> One(int id) => RequireFactory(async fid =>
+    {
+        var x = await Db.ProductionOrders.Include(o => o.Party)
+            .FirstOrDefaultAsync(o => o.Id == id && o.FactoryId == fid);
+        if (x is null) return NotFound();
+        var moves = await engine.LoadProductionMovesAsync(fid, x);
+        var stockIds = moves.Where(m => m.StockId != null).Select(m => m.StockId!.Value).Distinct().ToList();
+        var stocks = stockIds.Count == 0
+            ? new List<RawStock>()
+            : await Db.RawStocks.Include(s => s.Party).Where(s => stockIds.Contains(s.Id)).ToListAsync();
+        var byId = stocks.ToDictionary(s => s.Id);
+        return Ok(new
+        {
+            x.Id,
+            partyId = x.PartyId,
+            customer = x.Party.Name,
+            x.ProductName,
+            outputQty = x.OutputQty,
+            at = x.At.ToString("yyyy-MM-dd"),
+            materials = moves.Select(m =>
+            {
+                byId.TryGetValue(m.StockId ?? 0, out var s);
+                return new
+                {
+                    stockId = m.StockId,
+                    name = s?.Name ?? "",
+                    owner = s?.Party?.Name ?? "",
+                    qty = m.Qty
+                };
+            }).ToList()
+        });
+    });
+
     [HttpPost]
     public Task<IActionResult> Run(ProduceIn dto) => RequireFactory(async fid =>
     {
         try
         {
-            var needs = (dto.Materials ?? []).Select(m =>
-            {
-                Enum.TryParse<MaterialCategory>(m.Category, true, out var c);
-                return new MaterialNeed(m.StockId, c, m.Name ?? "", m.Qty);
-            }).ToList();
+            var needs = MapNeeds(dto.Materials);
             var (order, loans) = await engine.ProduceAsync(fid, dto.PartyId, dto.ProductName, dto.OutputQty, needs, dto.At);
             return Ok(new
             {
@@ -252,13 +468,49 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
         }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     });
+
+    [HttpPut("{id:int}")]
+    public Task<IActionResult> Update(int id, ProduceIn dto) => RequireFactory(async fid =>
+    {
+        try
+        {
+            var needs = MapNeeds(dto.Materials);
+            var (order, loans) = await engine.UpdateProductionAsync(fid, id, dto.PartyId, dto.ProductName, dto.OutputQty, needs, dto.At);
+            return Ok(new
+            {
+                order.Id,
+                loans = loans.Select(l => new { l.LenderPartyId, l.BorrowerPartyId, l.MaterialName, qty = l.Qty })
+            });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("{id:int}")]
+    public Task<IActionResult> Delete(int id) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.DeleteProductionAsync(fid, id);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    private static List<MaterialNeed> MapNeeds(List<NeedIn>? materials) =>
+        (materials ?? []).Select(m =>
+        {
+            Enum.TryParse<MaterialCategory>(m.Category, true, out var c);
+            return new MaterialNeed(m.StockId, c, m.Name ?? "", m.Qty);
+        }).ToList();
 }
 
 [Route("api/finished")]
 public class FinishedController(AppDbContext db, WarehouseEngine engine) : FactoryApiController(db)
 {
     public record FinIn(int PartyId, string Name, decimal Qty, DateTime At);
-    public record SellIn(int FinishedId, decimal Qty, DateTime At);
+    public record FinEdit(int PartyId, string Name, decimal Qty);
+    public record SellIn(int FinishedId, decimal Qty, DateTime At, string? Note);
+    public record SaleEdit(decimal Qty, DateTime At, string? Note);
 
     [HttpGet]
     public Task<IActionResult> List(int? partyId) => RequireFactory(async fid =>
@@ -287,12 +539,100 @@ public class FinishedController(AppDbContext db, WarehouseEngine engine) : Facto
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     });
 
+    [HttpPut("{id:int}")]
+    public Task<IActionResult> Update(int id, FinEdit dto) => RequireFactory(async fid =>
+    {
+        try
+        {
+            var fs = await engine.UpdateFinishedAsync(fid, id, dto.PartyId, dto.Name ?? "", dto.Qty);
+            return Ok(new { fs.Id, qty = fs.Qty });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("{id:int}")]
+    public Task<IActionResult> Delete(int id) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.DeleteFinishedAsync(fid, id);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpGet("sales")]
+    public Task<IActionResult> Sales(int? partyId, DateTime? from, DateTime? to, string? q) => RequireFactory(async fid =>
+    {
+        var query = Db.StockMoves.Where(m => m.FactoryId == fid && m.Type == StockMoveType.Sale);
+        if (from is not null) query = query.Where(m => m.At >= from.Value.Date);
+        if (to is not null) query = query.Where(m => m.At <= to.Value.Date);
+        var rows = await query.OrderByDescending(m => m.At).ThenByDescending(m => m.Id).ToListAsync();
+        var finIds = rows.Where(m => m.FinishedId != null).Select(m => m.FinishedId!.Value).Distinct().ToList();
+        List<FinishedStock> fins = finIds.Count == 0
+            ? []
+            : await Db.FinishedStocks.Include(x => x.Party).Where(x => finIds.Contains(x.Id)).ToListAsync();
+        var byId = fins.ToDictionary(x => x.Id);
+        IEnumerable<StockMove> filtered = rows;
+        if (partyId is > 0)
+            filtered = filtered.Where(m => m.FinishedId is int id && byId.TryGetValue(id, out var f) && f.PartyId == partyId);
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            var term = q.Trim();
+            filtered = filtered.Where(m =>
+            {
+                if (m.Note.Contains(term)) return true;
+                if (m.FinishedId is int id && byId.TryGetValue(id, out var f))
+                    return f.Name.Contains(term) || f.Party.Name.Contains(term);
+                return false;
+            });
+        }
+        var list = filtered.Select(m =>
+        {
+            byId.TryGetValue(m.FinishedId ?? 0, out var f);
+            return new
+            {
+                m.Id,
+                finishedId = m.FinishedId,
+                at = m.At.ToString("yyyy-MM-dd"),
+                qty = m.Qty,
+                name = f?.Name ?? "",
+                owner = f?.Party?.Name ?? "",
+                partyId = f?.PartyId,
+                note = m.Note
+            };
+        }).ToList();
+        return Ok(new { rows = list, totalQty = list.Sum(x => x.qty) });
+    });
+
     [HttpPost("sell")]
     public Task<IActionResult> Sell(SellIn dto) => RequireFactory(async fid =>
     {
         try
         {
-            await engine.SellAsync(fid, dto.FinishedId, dto.Qty, dto.At);
+            await engine.SellAsync(fid, dto.FinishedId, dto.Qty, dto.At, dto.Note);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpPut("sales/{id:int}")]
+    public Task<IActionResult> UpdateSale(int id, SaleEdit dto) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.UpdateSaleAsync(fid, id, dto.Qty, dto.At, dto.Note);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("sales/{id:int}")]
+    public Task<IActionResult> DeleteSale(int id) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.DeleteSaleAsync(fid, id);
             return Ok(new { ok = true });
         }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
@@ -313,6 +653,7 @@ public class ReturnsController(AppDbContext db, WarehouseEngine engine) : Factor
         return Ok(rows.Select(m => new
         {
             m.Id,
+            stockId = m.StockId,
             name = m.Stock?.Name,
             owner = m.Stock?.Party?.Name,
             qty = m.Qty,
@@ -330,26 +671,199 @@ public class ReturnsController(AppDbContext db, WarehouseEngine engine) : Factor
         }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
     });
+
+    [HttpPut("{id:int}")]
+    public Task<IActionResult> Update(int id, RetIn dto) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.UpdateReturnAsync(fid, id, dto.StockId, dto.Qty, dto.At);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
+
+    [HttpDelete("{id:int}")]
+    public Task<IActionResult> Delete(int id) => RequireFactory(async fid =>
+    {
+        try
+        {
+            await engine.DeleteReturnAsync(fid, id);
+            return Ok(new { ok = true });
+        }
+        catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
+    });
 }
 
 [Route("api/stats")]
 public class StatsController(AppDbContext db) : FactoryApiController(db)
 {
     [HttpGet]
-    public Task<IActionResult> Get(string? preset, DateTime? from, DateTime? to) => RequireFactory(async fid =>
+    public Task<IActionResult> Get(string? preset, DateTime? from, DateTime? to, int? year, int? year2, int? month) => RequireFactory(async fid =>
     {
-        var (a, b) = Range(preset, from, to);
-        var expenses = await Db.Expenses.Where(x => x.FactoryId == fid && x.SpentAt >= a && x.SpentAt <= b).ToListAsync();
-        var pays = await Db.SalaryPayments.Where(x => x.FactoryId == fid && x.PaidAt >= a && x.PaidAt <= b).ToListAsync();
-        var adv = await Db.SalaryAssignments.Where(x => x.FactoryId == fid && x.HasAdvance &&
-            x.CreatedAt >= a && x.CreatedAt <= b.AddDays(1)).ToListAsync();
-        var draws = await Db.StaffWithdrawals.Include(x => x.StaffMember)
-            .Where(x => x.FactoryId == fid && x.TakenAt >= a && x.TakenAt <= b).ToListAsync();
+        var today = DateTime.Today;
+        var y = year is >= 2000 and <= 2100 ? year.Value : today.Year;
+        var m = month is >= 1 and <= 12 ? month.Value : today.Month;
+        var y2 = year2 is >= 2000 and <= 2100 && year2.Value != y ? year2.Value : (int?)null;
+        var mode = (preset ?? "month").ToLowerInvariant();
+        if (y2 is not null) mode = "year";
 
-        var expQ = expenses.Sum(x => x.TotalQepik);
-        var payQ = pays.Sum(x => x.CashQepik + x.InKindQepik) + adv.Sum(x => x.AdvanceQepik);
-        var drawQ = draws.Sum(x => x.AmountQepik);
-        var total = expQ + payQ + drawQ;
+        string grain;
+        DateTime a;
+        DateTime b;
+        int[] seriesYears;
+
+        if (mode == "week")
+        {
+            grain = "day";
+            a = WeekStart(today);
+            b = a.AddDays(6);
+            seriesYears = [a.Year];
+        }
+        else if (mode == "year")
+        {
+            grain = "month";
+            seriesYears = y2 is int other ? [y, other] : [y];
+            a = new DateTime(seriesYears.Min(), 1, 1);
+            b = new DateTime(seriesYears.Max(), 12, 31);
+        }
+        else if (mode == "custom")
+        {
+            a = (from ?? today.AddMonths(-1)).Date;
+            b = (to ?? today).Date;
+            if (b < a) (a, b) = (b, a);
+            grain = (b - a).TotalDays > 45 ? "month" : "day";
+            seriesYears = [a.Year];
+        }
+        else
+        {
+            grain = "day";
+            a = new DateTime(y, m, 1);
+            b = a.AddMonths(1).AddDays(-1);
+            seriesYears = [y];
+        }
+
+        var endEx = b.AddDays(1);
+        var expenses = await Db.Expenses.Where(x => x.FactoryId == fid && x.SpentAt >= a && x.SpentAt < endEx).ToListAsync();
+        var pays = await Db.SalaryPayments.Where(x => x.FactoryId == fid && x.PaidAt >= a && x.PaidAt < endEx).ToListAsync();
+        var adv = await Db.SalaryAssignments.Where(x => x.FactoryId == fid && x.HasAdvance &&
+            x.CreatedAt >= a && x.CreatedAt < endEx).ToListAsync();
+        var draws = await Db.StaffWithdrawals.Include(x => x.StaffMember)
+            .Where(x => x.FactoryId == fid && x.TakenAt >= a && x.TakenAt < endEx).ToListAsync();
+
+        var dualYear = grain == "month" && seriesYears.Length == 2;
+        var buckets = new List<DateTime>();
+        if (grain == "month")
+        {
+            if (dualYear)
+            {
+                for (var i = 1; i <= 12; i++) buckets.Add(new DateTime(2000, i, 1));
+            }
+            else
+            {
+                var cur = new DateTime(a.Year, a.Month, 1);
+                var last = new DateTime(b.Year, b.Month, 1);
+                while (cur <= last)
+                {
+                    buckets.Add(cur);
+                    cur = cur.AddMonths(1);
+                }
+            }
+        }
+        else
+        {
+            for (var d = a; d <= b; d = d.AddDays(1)) buckets.Add(d);
+        }
+
+        var n = seriesYears.Length;
+        var cells = new (long E, long P, long S)[n, buckets.Count];
+
+        int SeriesIndex(DateTime at)
+        {
+            if (!dualYear) return 0;
+            if (at.Year == seriesYears[0]) return 0;
+            if (at.Year == seriesYears[1]) return 1;
+            return -1;
+        }
+
+        int BucketIndex(DateTime at)
+        {
+            if (grain == "month")
+            {
+                if (dualYear) return at.Month - 1;
+                var key = new DateTime(at.Year, at.Month, 1);
+                return buckets.FindIndex(x => x == key);
+            }
+            return buckets.FindIndex(x => x == at.Date);
+        }
+
+        void Acc(DateTime at, long e, long p, long s)
+        {
+            var si = SeriesIndex(at);
+            if (si < 0) return;
+            var bi = BucketIndex(at);
+            if (bi < 0) return;
+            var cur = cells[si, bi];
+            cells[si, bi] = (cur.E + e, cur.P + p, cur.S + s);
+        }
+
+        foreach (var x in expenses) Acc(x.SpentAt, x.TotalQepik, 0, 0);
+        foreach (var x in pays) Acc(x.PaidAt, 0, x.CashQepik + x.InKindQepik, 0);
+        foreach (var x in adv) Acc(x.CreatedAt, 0, x.AdvanceQepik, 0);
+        foreach (var x in draws) Acc(x.TakenAt, 0, 0, x.AmountQepik);
+
+        object Point(int si, int bi)
+        {
+            var (e, p, s) = cells[si, bi];
+            var at = dualYear ? new DateTime(seriesYears[si], buckets[bi].Month, 1) : buckets[bi];
+            return new
+            {
+                at = grain == "month" ? at.ToString("yyyy-MM") : at.ToString("yyyy-MM-dd"),
+                expenseQepik = e,
+                payrollQepik = p,
+                staffQepik = s,
+                totalQepik = e + p + s,
+                expenseAzn = Money.FromQepik(e).ToAznString(),
+                payrollAzn = Money.FromQepik(p).ToAznString(),
+                staffAzn = Money.FromQepik(s).ToAznString(),
+                totalAzn = Money.FromQepik(e + p + s).ToAznString()
+            };
+        }
+
+        (long E, long P, long S) SumSeries(int si)
+        {
+            long e = 0, p = 0, s = 0;
+            for (var bi = 0; bi < buckets.Count; bi++)
+            {
+                e += cells[si, bi].E;
+                p += cells[si, bi].P;
+                s += cells[si, bi].S;
+            }
+            return (e, p, s);
+        }
+
+        object MoneyBlock(long e, long p, long s) => new
+        {
+            expenseAzn = Money.FromQepik(e).ToAznString(),
+            payrollAzn = Money.FromQepik(p).ToAznString(),
+            staffAzn = Money.FromQepik(s).ToAznString(),
+            totalAzn = Money.FromQepik(e + p + s).ToAznString(),
+            totalQepik = e + p + s
+        };
+
+        var series = seriesYears.Select((yy, si) =>
+        {
+            var (e, p, s) = SumSeries(si);
+            return new
+            {
+                key = yy.ToString(),
+                label = yy.ToString(),
+                totals = MoneyBlock(e, p, s),
+                points = buckets.Select((_, bi) => Point(si, bi)).ToList()
+            };
+        }).ToList();
+
+        var card = SumSeries(0);
 
         var lines = new List<object>();
         lines.AddRange(expenses.Select(x => new
@@ -391,26 +905,26 @@ public class StatsController(AppDbContext db) : FactoryApiController(db)
 
         return Ok(new
         {
+            preset = mode,
+            grain,
+            year = y,
+            year2 = y2,
+            month = m,
             from = a.ToString("yyyy-MM-dd"),
             to = b.ToString("yyyy-MM-dd"),
-            expenseAzn = Money.FromQepik(expQ).ToAznString(),
-            payrollAzn = Money.FromQepik(payQ).ToAznString(),
-            staffAzn = Money.FromQepik(drawQ).ToAznString(),
-            totalAzn = Money.FromQepik(total).ToAznString(),
-            totalQepik = total,
+            expenseAzn = Money.FromQepik(card.E).ToAznString(),
+            payrollAzn = Money.FromQepik(card.P).ToAznString(),
+            staffAzn = Money.FromQepik(card.S).ToAznString(),
+            totalAzn = Money.FromQepik(card.E + card.P + card.S).ToAznString(),
+            totalQepik = card.E + card.P + card.S,
+            series,
             lines = lines.OrderByDescending(x => ((dynamic)x).at)
         });
     });
 
-    private static (DateTime from, DateTime to) Range(string? preset, DateTime? from, DateTime? to)
+    private static DateTime WeekStart(DateTime day)
     {
-        var today = DateTime.Today;
-        return preset switch
-        {
-            "week" => (today.AddDays(-(((int)today.DayOfWeek + 6) % 7)), today),
-            "month" => (new DateTime(today.Year, today.Month, 1), today),
-            "year" => (new DateTime(today.Year, 1, 1), today),
-            _ => (from?.Date ?? today.AddMonths(-1), to?.Date ?? today)
-        };
+        var d = day.Date;
+        return d.AddDays(-(((int)d.DayOfWeek + 6) % 7));
     }
 }
