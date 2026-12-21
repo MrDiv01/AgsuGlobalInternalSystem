@@ -399,6 +399,20 @@ th.dmg { color: var(--danger); }
   padding: 22px;
 }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.mat-line {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.1fr) minmax(160px, 1.5fr) 90px 40px;
+  gap: 8px;
+  align-items: center;
+}
+.mat-line .btn.icon {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 18px;
+  line-height: 1;
+}
 .live-total {
   margin-top: 4px;
   padding: 12px 14px;
@@ -535,7 +549,7 @@ th.dmg { color: var(--danger); }
   .cards { grid-template-columns: 1fr; }
   .auth-card { padding: 24px 18px; }
   .toolbar .btn { width: auto; }
-  .grid2, .kv, .deal-imgs { grid-template-columns: 1fr; }
+  .grid2, .kv, .deal-imgs, .mat-line { grid-template-columns: 1fr; }
   .modal .row { flex-wrap: wrap; }
   .modal .row .btn { flex: 1; min-width: 120px; }
 }

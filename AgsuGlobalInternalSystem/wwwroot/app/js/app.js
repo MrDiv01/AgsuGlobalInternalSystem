@@ -1238,12 +1238,15 @@
   }
 
   async function pageProduction() {
-    const [parties, stock, orders, loans] = await Promise.all([
-      api("/api/parties"), api("/api/warehouse/stock"), api("/api/production"), api("/api/warehouse/loans")
+    const [parties, stock, orders, loans, debts] = await Promise.all([
+      api("/api/parties"), api("/api/warehouse/stock"), api("/api/production"), api("/api/warehouse/loans"),
+      api("/api/warehouse/factory-debt")
     ]);
-    const stockOpts = (sel) => stock.map(s =>
-      `<option value="${s.id}" ${sel == s.id ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`
-    ).join("");
+    const stockOpts = (sel, fromDebt) => (fromDebt ? debts : stock).map(s => {
+      const id = fromDebt ? s.stockId : s.id;
+      const qty = s.qty;
+      return `<option value="${id}" ${sel == id ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${qty})</option>`;
+    }).join("") || `<option value="">${t("empty")}</option>`;
     shell(`<div class="toolbar"><button class="btn" id="pr">${t("produce")}</button></div>
       <h3>${t("loans")}</h3>
       <div class="card table-card"><table><thead><tr>
@@ -1254,30 +1257,30 @@
       </tbody></table></div>
       <h3 class="mt">${t("production")}</h3>
       <div class="card table-card"><table><thead><tr>
-        <th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th><th>${t("output")}</th><th class="col-act"></th>
+        <th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th><th>${t("status")}</th><th>${t("output")}</th><th class="col-act"></th>
       </tr></thead>
-      <tbody>${orders.map(o => `<tr>
-        <td>${esc(o.at)}</td><td>${esc(o.customer)}</td><td>${esc(o.productName)}</td><td>${esc(o.outputQty)}</td>
+      <tbody>${orders.map(o => `<tr class="clickable" data-id="${o.id}">
+        <td>${esc(o.at)}</td><td>${esc(o.customer)}</td><td>${esc(o.productName)}</td>
+        <td>${o.isCompleted ? t("accepted") : t("inProduction")}</td>
+        <td>${o.isCompleted ? esc(o.outputQty) : t("none")}</td>
         <td class="col-act">
-          <button class="btn ghost tiny" data-ed="${o.id}">${t("edit")}</button>
-          <button class="btn danger tiny" data-del="${o.id}">${t("delete")}</button>
+          ${o.isCompleted ? "" : `<button class="btn ghost tiny" data-ed="${o.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${o.id}">${t("stopProduction")}</button>`}
         </td>
-      </tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+      </tr>`).join("") || `<tr><td colspan="6" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
     const openProd = async (row) => {
       let detail = null;
       if (row) {
         try { detail = await api("/api/production/" + row.id); }
         catch (err) { toast(err.message, true); return; }
+        if (detail.isCompleted) { toast(t("accepted"), true); return; }
       }
       const mats = detail?.materials?.length ? detail.materials : [{ stockId: "", qty: 1 }];
       const m = openModal(`<h3>${row ? t("edit") : t("produce")}</h3>
         <form id="prf" class="stack mt">
           <label>${t("customer")}</label>
           <select name="partyId">${parties.map(p => `<option value="${p.id}" ${detail && detail.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
-          <div class="grid2">
-            <div><label>${t("productName")}</label><input name="productName" value="${esc(detail?.productName || "Araq")}" required></div>
-            <div><label>${t("output")}</label><input name="outputQty" type="number" step="0.0001" value="${esc(detail?.outputQty ?? 5)}"></div>
-          </div>
+          <div><label>${t("productName")}</label><input name="productName" value="${esc(detail?.productName || "Araq")}" required></div>
           <label>${t("materials")}</label>
           <div id="lines"></div>
           <button type="button" class="btn ghost tiny" id="addm">+ ${t("materials")}</button>
@@ -1285,10 +1288,20 @@
           <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
         </form>`, true);
       const addLine = (line) => {
+        const fromDebt = !!line?.fromFactoryDebt;
         const wrap = document.createElement("div");
-        wrap.className = "grid2 mt";
-        wrap.innerHTML = `<select name="stockId">${stockOpts(line?.stockId)}</select>
-          <input name="qty" type="number" step="0.0001" value="${esc(line?.qty ?? 1)}" placeholder="${t("qty")}">`;
+        wrap.className = "mat-line mt";
+        wrap.innerHTML = `<select name="source">
+            <option value="wh" ${fromDebt ? "" : "selected"}>${t("fromWarehouse")}</option>
+            <option value="debt" ${fromDebt ? "selected" : ""}>${t("useFactoryDebt")}</option>
+          </select>
+          <select name="stockId">${stockOpts(line?.stockId, fromDebt)}</select>
+          <input name="qty" type="number" step="0.0001" value="${esc(line?.qty ?? 1)}" placeholder="${t("qty")}">
+          <button type="button" class="btn danger icon rm" title="${t("removeLine")}">×</button>`;
+        wrap.querySelector("[name=source]").onchange = e => {
+          wrap.querySelector("[name=stockId]").innerHTML = stockOpts("", e.target.value === "debt");
+        };
+        wrap.querySelector(".rm").onclick = () => wrap.remove();
         m.querySelector("#lines").appendChild(wrap);
       };
       mats.forEach(addLine);
@@ -1297,12 +1310,17 @@
       m.querySelector("#prf").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const sources = fd.getAll("source");
         const stockIds = fd.getAll("stockId");
         const qtys = fd.getAll("qty");
+        const materials = stockIds.map((id, i) => ({
+          stockId: Number(id), qty: Money.parse(qtys[i]), fromFactoryDebt: sources[i] === "debt"
+        })).filter(x => x.stockId > 0);
+        if (!materials.length) { toast(t("materials"), true); return; }
         const body = {
           partyId: Number(fd.get("partyId")), productName: fd.get("productName"),
-          outputQty: Money.parse(fd.get("outputQty")), at: fd.get("at"),
-          materials: stockIds.map((id, i) => ({ stockId: Number(id), qty: Money.parse(qtys[i]) }))
+          at: fd.get("at"),
+          materials
         };
         try {
           const r = row
@@ -1314,17 +1332,60 @@
         } catch (err) { toast(err.message, true); }
       };
     };
-    root.querySelector("#pr").onclick = () => openProd(null);
-    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openProd(orders.find(x => x.id == b.dataset.ed)));
-    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-      if (!await confirmDialog(t("askDeleteProduction"))) return;
-      try { await api("/api/production/" + b.dataset.del, { method: "DELETE" }); render(); }
+    const showProd = async (row) => {
+      if (!row) return;
+      let detail;
+      try { detail = await api("/api/production/" + row.id); }
+      catch (err) { toast(err.message, true); return; }
+      const mats = detail.materials || [];
+      const m = openModal(`<h3>${esc(detail.productName)}</h3>
+        <div class="kv mt">
+          <div><span>${t("customer")}</span><b>${esc(detail.customer)}</b></div>
+          <div><span>${t("date")}</span><b>${esc(detail.at)}</b></div>
+          <div><span>${t("status")}</span><b>${detail.isCompleted ? t("accepted") : t("inProduction")}</b></div>
+          <div><span>${t("output")}</span><b>${detail.isCompleted ? esc(detail.outputQty) : t("none")}</b></div>
+        </div>
+        <h3 class="mt">${t("sentMaterials")}</h3>
+        <div class="card table-card mt"><table><thead><tr>
+          <th>${t("itemName")}</th><th>${t("owner")}</th><th>${t("sentQty")}</th>
+          ${detail.isCompleted ? `<th>${t("usedQty")}</th><th>${t("leftover")}</th>` : ""}
+        </tr></thead><tbody>
+        ${mats.map(x => `<tr>
+          <td>${esc(x.name)}${x.fromFactoryDebt ? ` · ${t("fromDebt")}` : ""}</td><td>${esc(x.owner)}</td><td>${esc(x.qty)}</td>
+          ${detail.isCompleted ? `<td>${esc(x.usedQty ?? x.qty)}</td><td>${esc(x.leftoverQty ?? 0)}</td>` : ""}
+        </tr>`).join("") || `<tr><td colspan="${detail.isCompleted ? 5 : 3}" class="empty">${t("empty")}</td></tr>`}
+        </tbody></table></div>
+        <div class="row mt">
+          ${detail.isCompleted ? "" : `<button class="btn" id="ed">${t("edit")}</button>
+          <button class="btn danger" id="stop">${t("stopProduction")}</button>`}
+          <button class="btn ghost" id="cx">${t("close")}</button>
+        </div>`, true);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#ed")?.addEventListener("click", () => { closeModal(); openProd(row); });
+      m.querySelector("#stop")?.addEventListener("click", async () => {
+        if (!await confirmDialog(t("askStopProduction"))) return;
+        try { await api("/api/production/" + row.id, { method: "DELETE" }); closeModal(); render(); }
+        catch (err) { toast(err.message, true); }
+      });
+    };
+    const stopProd = async (id) => {
+      if (!await confirmDialog(t("askStopProduction"))) return;
+      try { await api("/api/production/" + id, { method: "DELETE" }); render(); }
       catch (err) { toast(err.message, true); }
+    };
+    root.querySelector("#pr").onclick = () => openProd(null);
+    root.querySelectorAll("tr[data-id]").forEach(tr => {
+      tr.onclick = () => showProd(orders.find(x => x.id == tr.dataset.id));
     });
+    root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openProd(orders.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = () => stopProd(b.dataset.del));
   }
 
   async function pageFinished() {
-    const [parties, rows] = await Promise.all([api("/api/parties"), api("/api/finished")]);
+    const [parties, rows, openOrders] = await Promise.all([
+      api("/api/parties"), api("/api/finished"), api("/api/production?open=true")
+    ]);
     shell(`<div class="toolbar"><button class="btn" id="add">${t("receiveFinished")}</button></div>
       <div class="card table-card"><table><thead><tr>
         <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th>
@@ -1336,28 +1397,76 @@
           <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
         </td>
       </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
-    const openFin = (row) => {
-      const m = openModal(`<h3>${row ? t("edit") : t("receiveFinished")}</h3><form id="ff" class="stack mt">
-        <label>${t("customer")}</label>
-        <select name="partyId">${parties.map(p => `<option value="${p.id}" ${row && row.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
-        <label>${t("itemName")}</label><input name="name" value="${esc(row?.name || "")}" required>
-        <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
-        ${row ? "" : `<label>${t("date")}</label><input name="at" type="date" value="${today()}">`}
-        <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
+    const openFin = async (row) => {
+      if (row) {
+        const m = openModal(`<h3>${t("edit")}</h3><form id="ff" class="stack mt">
+          <label>${t("customer")}</label>
+          <select name="partyId">${parties.map(p => `<option value="${p.id}" ${row.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+          <label>${t("itemName")}</label><input name="name" value="${esc(row.name || "")}" required>
+          <label>${t("qty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row.qty ?? "")}" required>
+          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
+        m.querySelector("#cx").onclick = closeModal;
+        m.querySelector("#ff").onsubmit = async e => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            await api("/api/finished/" + row.id, { method: "PUT", body: JSON.stringify({
+              partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty"))
+            }) });
+            closeModal(); render();
+          } catch (err) { toast(err.message, true); }
+        };
+        return;
+      }
+      if (!openOrders.length) { toast(t("noOpenProduction"), true); return; }
+      const m = openModal(`<h3>${t("receiveFinished")}</h3><form id="ff" class="stack mt">
+        <p class="muted">${t("receiveHint")}</p>
+        <label>${t("selectProduction")}</label>
+        <select name="productionOrderId" id="poid">${openOrders.map(o =>
+          `<option value="${o.id}">${esc(o.at)} — ${esc(o.customer)} — ${esc(o.productName)}</option>`).join("")}</select>
+        <div class="kv" id="pinfo"></div>
+        <label>${t("output")}</label><input name="qty" type="number" step="0.0001" required>
+        <label>${t("usedQty")}</label>
+        <div id="ulines"></div>
+        <label>${t("date")}</label><input name="at" type="date" value="${today()}">
+        <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`, true);
+      const fillUsage = async (id) => {
+        const detail = await api("/api/production/" + id);
+        m.querySelector("#pinfo").innerHTML = `
+          <div><span>${t("customer")}</span><b>${esc(detail.customer)}</b></div>
+          <div><span>${t("productName")}</span><b>${esc(detail.productName)}</b></div>`;
+        m.querySelector("#ulines").innerHTML = (detail.materials || []).map(x => `
+          <div class="grid2 mt">
+            <div>
+              <label>${esc(x.owner)} — ${esc(x.name)}</label>
+              <input value="${t("sentQty")}: ${esc(x.qty)}" disabled>
+            </div>
+            <div>
+              <label>${t("usedQty")}</label>
+              <input name="usedQty" data-move="${x.moveId}" data-sent="${x.qty}" type="number" step="0.0001" min="0" max="${x.qty}" value="${esc(x.qty)}" required>
+            </div>
+          </div>`).join("") || `<p class="muted">${t("empty")}</p>`;
+      };
+      try { await fillUsage(openOrders[0].id); }
+      catch (err) { toast(err.message, true); closeModal(); return; }
+      m.querySelector("#poid").onchange = async e => {
+        try { await fillUsage(e.target.value); }
+        catch (err) { toast(err.message, true); }
+      };
       m.querySelector("#cx").onclick = closeModal;
       m.querySelector("#ff").onsubmit = async e => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const materials = [...m.querySelectorAll("[data-move]")].map(inp => ({
+          moveId: Number(inp.dataset.move), usedQty: Money.parse(inp.value)
+        }));
         try {
-          if (row) {
-            await api("/api/finished/" + row.id, { method: "PUT", body: JSON.stringify({
-              partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty"))
-            }) });
-          } else {
-            await api("/api/finished", { method: "POST", body: JSON.stringify({
-              partyId: Number(fd.get("partyId")), name: fd.get("name"), qty: Money.parse(fd.get("qty")), at: fd.get("at")
-            }) });
-          }
+          await api("/api/finished", { method: "POST", body: JSON.stringify({
+            productionOrderId: Number(fd.get("productionOrderId")),
+            qty: Money.parse(fd.get("qty")),
+            at: fd.get("at"),
+            materials
+          }) });
           closeModal(); render();
         } catch (err) { toast(err.message, true); }
       };
@@ -1372,44 +1481,20 @@
   }
 
   async function pageReturns() {
-    const [stock, rows] = await Promise.all([api("/api/warehouse/stock"), api("/api/returns")]);
-    const stockOpts = (sel) => stock.map(s => `<option value="${s.id}" ${sel == s.id ? "selected" : ""}>${esc(s.owner)} — ${esc(s.name)} (${s.qty})</option>`).join("");
-    shell(`<div class="toolbar"><button class="btn" id="add">${t("add")}</button></div>
-      <div class="card table-card"><table><thead><tr>
-        <th>${t("date")}</th><th>${t("itemName")}</th><th>${t("owner")}</th><th>${t("qty")}</th><th class="col-act"></th>
+    const rows = await api("/api/returns");
+    shell(`<h3>${t("returnsHistory")}</h3>
+      <div class="card table-card mt"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("customer")}</th><th>${t("productName")}</th>
+        <th>${t("itemName")}</th><th>${t("owner")}</th>
+        <th>${t("sentQty")}</th><th>${t("usedQty")}</th><th>${t("leftover")}</th>
       </tr></thead>
       <tbody>${rows.map(r => `<tr>
-        <td>${esc(r.at)}</td><td>${esc(r.name)}</td><td>${esc(r.owner)}</td><td>${esc(r.qty)}</td>
-        <td class="col-act">
-          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
-          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
-        </td>
-      </tr>`).join("") || `<tr><td colspan="5" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
-    const openRet = (row) => {
-      const m = openModal(`<h3>${row ? t("edit") : t("returns")}</h3><form id="rf" class="stack mt">
-        <label>${t("itemName")}</label><select name="stockId">${stockOpts(row?.stockId)}</select>
-        <label>${t("returnQty")}</label><input name="qty" type="number" step="0.0001" value="${esc(row?.qty ?? "")}" required>
-        <label>${t("date")}</label><input name="at" type="date" value="${esc(row?.at || today())}">
-        <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div></form>`);
-      m.querySelector("#cx").onclick = closeModal;
-      m.querySelector("#rf").onsubmit = async e => {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const body = { stockId: Number(fd.get("stockId")), qty: Money.parse(fd.get("qty")), at: fd.get("at") };
-        try {
-          if (row) await api("/api/returns/" + row.id, { method: "PUT", body: JSON.stringify(body) });
-          else await api("/api/returns", { method: "POST", body: JSON.stringify(body) });
-          closeModal(); render();
-        } catch (err) { toast(err.message, true); }
-      };
-    };
-    root.querySelector("#add").onclick = () => openRet(null);
-    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openRet(rows.find(x => x.id == b.dataset.ed)));
-    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
-      if (!await confirmDialog(t("askDeleteReturn"))) return;
-      try { await api("/api/returns/" + b.dataset.del, { method: "DELETE" }); render(); }
-      catch (err) { toast(err.message, true); }
-    });
+        <td>${esc(r.at)}</td><td>${esc(r.customer || r.owner || "")}</td><td>${esc(r.productName || "")}</td>
+        <td>${esc(r.name)}</td><td>${esc(r.owner)}</td>
+        <td>${r.sentQty == null ? t("none") : esc(r.sentQty)}</td>
+        <td>${r.usedQty == null ? t("none") : esc(r.usedQty)}</td>
+        <td>${esc(r.leftoverQty ?? r.qty)}</td>
+      </tr>`).join("") || `<tr><td colspan="8" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
   }
 
   async function pageFactoryDebt() {

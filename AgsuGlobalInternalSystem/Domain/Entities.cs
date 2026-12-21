@@ -204,7 +204,7 @@ public class RawStock
     public bool AlertSent { get; set; }
 }
 
-public enum StockMoveType { Receipt = 1, Issue = 2, Return = 3, Sale = 4, FinishedIn = 5 }
+public enum StockMoveType { Receipt = 1, Issue = 2, Return = 3, Sale = 4, FinishedIn = 5, DebtUse = 6 }
 
 public class StockMove
 {
@@ -217,6 +217,7 @@ public class StockMove
     public decimal Qty { get; set; }
     public decimal DamageQty { get; set; }
     public decimal DamagePercent { get; set; }
+    public decimal? UsedQty { get; set; }
     public DateTime At { get; set; }
     public string Note { get; set; } = "";
     public int? IssueMoveId { get; set; }
@@ -248,6 +249,8 @@ public class ProductionOrder
     public string ProductName { get; set; } = "";
     public decimal OutputQty { get; set; }
     public DateTime At { get; set; }
+    public bool IsCompleted { get; set; }
+    public DateTime? CompletedAt { get; set; }
 }
 
 public class FinishedStock

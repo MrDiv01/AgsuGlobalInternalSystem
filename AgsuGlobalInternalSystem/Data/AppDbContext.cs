@@ -84,6 +84,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.Qty).HasPrecision(18, 4);
             e.Property(x => x.DamageQty).HasPrecision(18, 4);
             e.Property(x => x.DamagePercent).HasPrecision(18, 4);
+            e.Property(x => x.UsedQty).HasPrecision(18, 4);
+        });
+
+        b.Entity<ProductionOrder>(e =>
+        {
+            e.Property(x => x.OutputQty).HasPrecision(18, 4);
+            e.HasOne(x => x.Party).WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
         });
 
         b.Entity<WarehouseLoan>(e =>
@@ -101,7 +108,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         });
 
         b.Entity<StaffWithdrawal>().HasOne(x => x.StaffMember).WithMany().HasForeignKey(x => x.StaffMemberId);
-        b.Entity<ProductionOrder>().HasOne(x => x.Party).WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<FinishedStock>().HasOne(x => x.Party).WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
     }
 }

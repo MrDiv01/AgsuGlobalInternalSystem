@@ -242,6 +242,7 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
             string? to = null;
             if (m.Type == StockMoveType.Receipt) kind = "Receipt";
             else if (m.Type == StockMoveType.Return) kind = "Return";
+            else if (m.Type == StockMoveType.DebtUse) kind = "DebtUse";
             else if (m.Type == StockMoveType.Issue)
             {
                 var loan = loans.FirstOrDefault(l =>
@@ -311,7 +312,7 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
         var list = new List<object>();
         foreach (var s in stocks)
         {
-            var open = await engine.OpenIssueQty(fid, s.Id);
+            var open = await engine.FactoryDebtQty(fid, s.Id);
             if (open <= 0) continue;
             var lastIssue = await Db.StockMoves.Where(m => m.FactoryId == fid && m.StockId == s.Id && m.Type == StockMoveType.Issue)
                 .OrderByDescending(m => m.At).FirstOrDefaultAsync();
@@ -400,14 +401,15 @@ public class WarehouseController(AppDbContext db, WarehouseEngine engine) : Fact
 [Route("api/production")]
 public class ProductionController(AppDbContext db, WarehouseEngine engine) : FactoryApiController(db)
 {
-    public record NeedIn(int? StockId, string? Category, string? Name, decimal Qty);
-    public record ProduceIn(int PartyId, string ProductName, decimal OutputQty, DateTime At, List<NeedIn> Materials);
+    public record NeedIn(int? StockId, string? Category, string? Name, decimal Qty, bool FromFactoryDebt = false);
+    public record ProduceIn(int PartyId, string ProductName, DateTime At, List<NeedIn> Materials);
 
     [HttpGet]
-    public Task<IActionResult> List() => RequireFactory(async fid =>
+    public Task<IActionResult> List(bool? open) => RequireFactory(async fid =>
     {
-        var rows = await Db.ProductionOrders.Include(x => x.Party).Where(x => x.FactoryId == fid)
-            .OrderByDescending(x => x.At).ThenByDescending(x => x.Id).ToListAsync();
+        var q = Db.ProductionOrders.Include(x => x.Party).Where(x => x.FactoryId == fid);
+        if (open == true) q = q.Where(x => !x.IsCompleted);
+        var rows = await q.OrderByDescending(x => x.At).ThenByDescending(x => x.Id).ToListAsync();
         return Ok(rows.Select(x => new
         {
             x.Id,
@@ -415,6 +417,8 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
             customer = x.Party.Name,
             x.ProductName,
             outputQty = x.OutputQty,
+            isCompleted = x.IsCompleted,
+            completedAt = x.CompletedAt?.ToString("yyyy-MM-dd"),
             at = x.At.ToString("yyyy-MM-dd")
         }));
     });
@@ -438,16 +442,23 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
             customer = x.Party.Name,
             x.ProductName,
             outputQty = x.OutputQty,
+            isCompleted = x.IsCompleted,
+            completedAt = x.CompletedAt?.ToString("yyyy-MM-dd"),
             at = x.At.ToString("yyyy-MM-dd"),
             materials = moves.Select(m =>
             {
                 byId.TryGetValue(m.StockId ?? 0, out var s);
+                var used = m.UsedQty;
                 return new
                 {
+                    moveId = m.Id,
                     stockId = m.StockId,
                     name = s?.Name ?? "",
                     owner = s?.Party?.Name ?? "",
-                    qty = m.Qty
+                    qty = m.Qty,
+                    usedQty = used,
+                    leftoverQty = used is null ? (decimal?)null : m.Qty - used.Value,
+                    fromFactoryDebt = m.Type == StockMoveType.DebtUse
                 };
             }).ToList()
         });
@@ -459,7 +470,7 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
         try
         {
             var needs = MapNeeds(dto.Materials);
-            var (order, loans) = await engine.ProduceAsync(fid, dto.PartyId, dto.ProductName, dto.OutputQty, needs, dto.At);
+            var (order, loans) = await engine.ProduceAsync(fid, dto.PartyId, dto.ProductName, needs, dto.At);
             return Ok(new
             {
                 order.Id,
@@ -475,7 +486,7 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
         try
         {
             var needs = MapNeeds(dto.Materials);
-            var (order, loans) = await engine.UpdateProductionAsync(fid, id, dto.PartyId, dto.ProductName, dto.OutputQty, needs, dto.At);
+            var (order, loans) = await engine.UpdateProductionAsync(fid, id, dto.PartyId, dto.ProductName, needs, dto.At);
             return Ok(new
             {
                 order.Id,
@@ -500,14 +511,15 @@ public class ProductionController(AppDbContext db, WarehouseEngine engine) : Fac
         (materials ?? []).Select(m =>
         {
             Enum.TryParse<MaterialCategory>(m.Category, true, out var c);
-            return new MaterialNeed(m.StockId, c, m.Name ?? "", m.Qty);
+            return new MaterialNeed(m.StockId, c, m.Name ?? "", m.Qty, m.FromFactoryDebt);
         }).ToList();
 }
 
 [Route("api/finished")]
 public class FinishedController(AppDbContext db, WarehouseEngine engine) : FactoryApiController(db)
 {
-    public record FinIn(int PartyId, string Name, decimal Qty, DateTime At);
+    public record FinIn(int ProductionOrderId, decimal Qty, DateTime At, List<UsageIn>? Materials);
+    public record UsageIn(int MoveId, decimal UsedQty);
     public record FinEdit(int PartyId, string Name, decimal Qty);
     public record SellIn(int FinishedId, decimal Qty, DateTime At, string? Note);
     public record SaleEdit(decimal Qty, DateTime At, string? Note);
@@ -533,7 +545,8 @@ public class FinishedController(AppDbContext db, WarehouseEngine engine) : Facto
     {
         try
         {
-            var fs = await engine.ReceiveFinishedAsync(fid, dto.PartyId, dto.Name, dto.Qty, dto.At);
+            var usage = (dto.Materials ?? []).Select(m => new WarehouseEngine.MaterialUsage(m.MoveId, m.UsedQty)).ToList();
+            var fs = await engine.ReceiveFromProductionAsync(fid, dto.ProductionOrderId, dto.Qty, dto.At, usage);
             return Ok(new { fs.Id, qty = fs.Qty });
         }
         catch (Exception ex) { return BadRequest(new { message = ex.Message }); }
@@ -647,18 +660,66 @@ public class ReturnsController(AppDbContext db, WarehouseEngine engine) : Factor
     [HttpGet]
     public Task<IActionResult> List() => RequireFactory(async fid =>
     {
-        var rows = await Db.StockMoves.Include(m => m.Stock).ThenInclude(s => s!.Party)
+        var completed = await Db.ProductionOrders.Include(x => x.Party)
+            .Where(x => x.FactoryId == fid && x.IsCompleted)
+            .OrderByDescending(x => x.CompletedAt).ThenByDescending(x => x.Id)
+            .ToListAsync();
+        var history = new List<object>();
+        foreach (var order in completed)
+        {
+            var moves = await engine.LoadProductionMovesAsync(fid, order);
+            var stockIds = moves.Where(m => m.StockId != null).Select(m => m.StockId!.Value).Distinct().ToList();
+            var stocks = stockIds.Count == 0
+                ? new List<RawStock>()
+                : await Db.RawStocks.Include(s => s.Party).Where(s => stockIds.Contains(s.Id)).ToListAsync();
+            var byId = stocks.ToDictionary(s => s.Id);
+            foreach (var m in moves)
+            {
+                byId.TryGetValue(m.StockId ?? 0, out var s);
+                var used = m.UsedQty ?? m.Qty;
+                var leftover = m.Qty - used;
+                if (leftover <= 0) continue;
+                history.Add(new
+                {
+                    id = m.Id,
+                    productionOrderId = order.Id,
+                    stockId = m.StockId,
+                    name = s?.Name ?? "",
+                    owner = s?.Party?.Name ?? "",
+                    customer = order.Party.Name,
+                    productName = order.ProductName,
+                    sentQty = m.Qty,
+                    usedQty = used,
+                    leftoverQty = leftover,
+                    qty = leftover,
+                    at = (order.CompletedAt ?? order.At).ToString("yyyy-MM-dd")
+                });
+            }
+        }
+
+        var returns = await Db.StockMoves.Include(m => m.Stock).ThenInclude(s => s!.Party)
             .Where(m => m.FactoryId == fid && m.Type == StockMoveType.Return)
             .OrderByDescending(m => m.At).ThenByDescending(m => m.Id).ToListAsync();
-        return Ok(rows.Select(m => new
+        foreach (var m in returns)
         {
-            m.Id,
-            stockId = m.StockId,
-            name = m.Stock?.Name,
-            owner = m.Stock?.Party?.Name,
-            qty = m.Qty,
-            at = m.At.ToString("yyyy-MM-dd")
-        }));
+            history.Add(new
+            {
+                id = m.Id,
+                productionOrderId = (int?)null,
+                stockId = m.StockId,
+                name = m.Stock?.Name,
+                owner = m.Stock?.Party?.Name,
+                customer = m.Stock?.Party?.Name,
+                productName = m.Note,
+                sentQty = (decimal?)null,
+                usedQty = (decimal?)null,
+                leftoverQty = m.Qty,
+                qty = m.Qty,
+                at = m.At.ToString("yyyy-MM-dd")
+            });
+        }
+
+        return Ok(history);
     });
 
     [HttpPost]

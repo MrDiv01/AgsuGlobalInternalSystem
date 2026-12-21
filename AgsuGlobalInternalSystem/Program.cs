@@ -70,6 +70,12 @@ using (var scope = app.Services.CreateScope())
             ALTER TABLE StockMoves ADD ProductionOrderId int NULL;
         IF COL_LENGTH('WarehouseLoans', 'ProductionOrderId') IS NULL
             ALTER TABLE WarehouseLoans ADD ProductionOrderId int NULL;
+        IF COL_LENGTH('ProductionOrders', 'IsCompleted') IS NULL
+            ALTER TABLE ProductionOrders ADD IsCompleted bit NOT NULL CONSTRAINT DF_ProductionOrders_IsCompleted DEFAULT 0;
+        IF COL_LENGTH('ProductionOrders', 'CompletedAt') IS NULL
+            ALTER TABLE ProductionOrders ADD CompletedAt datetime2 NULL;
+        IF COL_LENGTH('StockMoves', 'UsedQty') IS NULL
+            ALTER TABLE StockMoves ADD UsedQty decimal(18,4) NULL;
         """);
     await DbSeeder.SeedAsync(db);
     await DbSeeder.CollapseSalaryAssignmentsAsync(db);

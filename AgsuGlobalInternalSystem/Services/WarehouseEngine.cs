@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgsuGlobalInternalSystem.Services;
 
-public record MaterialNeed(int? StockId, MaterialCategory Category, string Name, decimal Qty);
+public record MaterialNeed(int? StockId, MaterialCategory Category, string Name, decimal Qty, bool FromFactoryDebt = false);
 
 public class WarehouseEngine(AppDbContext db, MailService mail)
 {
@@ -148,7 +148,7 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
             ?? throw new InvalidOperationException("Mal tapılmadı.");
         var open = await OpenIssueQty(factoryId, id);
         if (open > 0)
-            throw new InvalidOperationException($"Bu malın açıq məxarici {open} ədəddir, əvvəlcə qaytarın.");
+            throw new InvalidOperationException($"Bu malın açıq məxarici {open} ədəddir, əvvəlcə istehsalatı bağlayın və ya borcu qaytarın.");
         var hasLoan = await db.WarehouseLoans.AnyAsync(x =>
             x.FactoryId == factoryId && x.OpenQty > 0 && x.MaterialName == stock.Name &&
             x.Category == stock.Category && (x.LenderPartyId == stock.PartyId || x.BorrowerPartyId == stock.PartyId));
@@ -161,9 +161,9 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
     }
 
     public async Task<(ProductionOrder Order, List<WarehouseLoan> Loans)> ProduceAsync(
-        int factoryId, int partyId, string productName, decimal outputQty, List<MaterialNeed> needs, DateTime at)
+        int factoryId, int partyId, string productName, List<MaterialNeed> needs, DateTime at)
     {
-        if (outputQty <= 0) throw new InvalidOperationException("İstehsal sayı yanlışdır.");
+        if (string.IsNullOrWhiteSpace(productName)) throw new InvalidOperationException("Malın adı məcburidir.");
         if (needs.Count == 0) throw new InvalidOperationException("Xammal seçin.");
         await using var tx = await db.Database.BeginTransactionAsync();
 
@@ -172,8 +172,9 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
             FactoryId = factoryId,
             PartyId = partyId,
             ProductName = productName.Trim(),
-            OutputQty = outputQty,
-            At = at.Date
+            OutputQty = 0,
+            At = at.Date,
+            IsCompleted = false
         };
         db.ProductionOrders.Add(order);
         await db.SaveChangesAsync();
@@ -185,18 +186,20 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
     }
 
     public async Task<(ProductionOrder Order, List<WarehouseLoan> Loans)> UpdateProductionAsync(
-        int factoryId, int id, int partyId, string productName, decimal outputQty, List<MaterialNeed> needs, DateTime at)
+        int factoryId, int id, int partyId, string productName, List<MaterialNeed> needs, DateTime at)
     {
-        if (outputQty <= 0) throw new InvalidOperationException("İstehsal sayı yanlışdır.");
+        if (string.IsNullOrWhiteSpace(productName)) throw new InvalidOperationException("Malın adı məcburidir.");
         if (needs.Count == 0) throw new InvalidOperationException("Xammal seçin.");
         await using var tx = await db.Database.BeginTransactionAsync();
         var order = await db.ProductionOrders.Include(x => x.Party)
             .FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == factoryId)
             ?? throw new InvalidOperationException("İstehsalat tapılmadı.");
+        if (order.IsCompleted)
+            throw new InvalidOperationException("Qəbul edilmiş istehsalatı dəyişmək olmaz.");
         await ReverseProductionEffectsAsync(factoryId, order);
         order.PartyId = partyId;
         order.ProductName = productName.Trim();
-        order.OutputQty = outputQty;
+        order.OutputQty = 0;
         order.At = at.Date;
         await db.SaveChangesAsync();
         var loans = await ApplyMaterialsAsync(factoryId, order, needs, at);
@@ -212,6 +215,8 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
         var order = await db.ProductionOrders.Include(x => x.Party)
             .FirstOrDefaultAsync(x => x.Id == id && x.FactoryId == factoryId)
             ?? throw new InvalidOperationException("İstehsalat tapılmadı.");
+        if (order.IsCompleted)
+            throw new InvalidOperationException("Qəbul edilmiş istehsalatı silmək olmaz.");
         await ReverseProductionEffectsAsync(factoryId, order);
         db.ProductionOrders.Remove(order);
         await db.SaveChangesAsync();
@@ -225,9 +230,12 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
             ?? "";
         var prodNote = $"İstehsalat — {order.ProductName} ({partyName})";
         var loanNote = $"Borca verildi — {partyName} / {order.ProductName}";
-        return await db.StockMoves.Where(m => m.FactoryId == factoryId && m.Type == StockMoveType.Issue && (
-            m.ProductionOrderId == order.Id ||
-            (m.ProductionOrderId == null && m.At == order.At.Date && (m.Note == prodNote || m.Note == loanNote))
+        return await db.StockMoves.Where(m => m.FactoryId == factoryId && (
+            (m.Type == StockMoveType.DebtUse && m.ProductionOrderId == order.Id) ||
+            (m.Type == StockMoveType.Issue && (
+                m.ProductionOrderId == order.Id ||
+                (m.ProductionOrderId == null && m.At == order.At.Date && (m.Note == prodNote || m.Note == loanNote))
+            ))
         )).ToListAsync();
     }
 
@@ -236,8 +244,8 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
         if (qty <= 0) throw new InvalidOperationException("Qaytarılan say yanlışdır.");
         var stock = await db.RawStocks.FirstOrDefaultAsync(s => s.Id == stockId && s.FactoryId == factoryId)
             ?? throw new InvalidOperationException("Mal tapılmadı.");
-        var open = await OpenIssueQty(factoryId, stockId);
-        if (qty > open) throw new InvalidOperationException($"Açıq məxaric {open} ədəddir, {qty} qaytarıla bilməz.");
+        var open = await FactoryDebtQty(factoryId, stockId);
+        if (qty > open) throw new InvalidOperationException($"Zavod borcu {open} ədəddir, {qty} qaytarıla bilməz.");
         stock.Qty += qty;
         if (stock.Qty > stock.MinQty) stock.AlertSent = false;
         db.StockMoves.Add(new StockMove
@@ -250,6 +258,62 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
             Note = "İstehsalatdan qaytarılma"
         });
         await db.SaveChangesAsync();
+    }
+
+    public record MaterialUsage(int MoveId, decimal UsedQty);
+
+    public async Task<FinishedStock> ReceiveFromProductionAsync(
+        int factoryId, int productionOrderId, decimal qty, DateTime at, List<MaterialUsage> usage)
+    {
+        if (qty <= 0) throw new InvalidOperationException("Say yanlışdır.");
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var order = await db.ProductionOrders.Include(x => x.Party)
+            .FirstOrDefaultAsync(x => x.Id == productionOrderId && x.FactoryId == factoryId)
+            ?? throw new InvalidOperationException("İstehsalat tapılmadı.");
+        if (order.IsCompleted)
+            throw new InvalidOperationException("Bu istehsalat artıq qəbul edilib.");
+
+        var moves = await LoadProductionMovesAsync(factoryId, order);
+        if (moves.Count == 0)
+            throw new InvalidOperationException("Bu istehsalata göndərilmiş xammal tapılmadı.");
+
+        var usedByMove = usage.ToDictionary(x => x.MoveId, x => x.UsedQty);
+        foreach (var m in moves)
+        {
+            var used = usedByMove.TryGetValue(m.Id, out var u) ? u : m.Qty;
+            if (used < 0) throw new InvalidOperationException("İstifadə olunan say 0-dan kiçik ola bilməz.");
+            if (used - m.Qty > 0.0001m)
+                throw new InvalidOperationException($"İstifadə olunan say göndərilən saydan çox ola bilməz ({m.Qty}).");
+            m.UsedQty = used;
+        }
+
+        var name = order.ProductName.Trim();
+        var fs = await db.FinishedStocks.FirstOrDefaultAsync(x =>
+            x.FactoryId == factoryId && x.PartyId == order.PartyId && x.Name == name);
+        if (fs is null)
+        {
+            fs = new FinishedStock { FactoryId = factoryId, PartyId = order.PartyId, Name = name };
+            db.FinishedStocks.Add(fs);
+            await db.SaveChangesAsync();
+        }
+        fs.Qty += qty;
+        db.StockMoves.Add(new StockMove
+        {
+            FactoryId = factoryId,
+            FinishedId = fs.Id,
+            Type = StockMoveType.FinishedIn,
+            Qty = qty,
+            At = at.Date,
+            Note = $"{name} / {order.Party.Name}",
+            ProductionOrderId = order.Id
+        });
+
+        order.OutputQty = qty;
+        order.IsCompleted = true;
+        order.CompletedAt = at.Date;
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
+        return fs;
     }
 
     public async Task<FinishedStock> ReceiveFinishedAsync(int factoryId, int partyId, string name, decimal qty, DateTime at)
@@ -413,7 +477,7 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
     public async Task SetOpenIssueAsync(int factoryId, int stockId, decimal openQty, DateTime at)
     {
         if (openQty < 0) throw new InvalidOperationException("Say 0-dan kiçik ola bilməz.");
-        var current = await OpenIssueQty(factoryId, stockId);
+        var current = await FactoryDebtQty(factoryId, stockId);
         var diff = openQty - current;
         if (diff > 0) await IssueAsync(factoryId, stockId, diff, at, "Zavod borcu düzəliş");
         else if (diff < 0) await ReturnAsync(factoryId, stockId, -diff, at);
@@ -421,7 +485,7 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
 
     public async Task CloseDebtAsync(int factoryId, int stockId, DateTime at)
     {
-        var open = await OpenIssueQty(factoryId, stockId);
+        var open = await FactoryDebtQty(factoryId, stockId);
         if (open <= 0) return;
         await ReturnAsync(factoryId, stockId, open, at);
     }
@@ -430,9 +494,56 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
     {
         var issued = await db.StockMoves.Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.Issue)
             .SumAsync(m => (decimal?)m.Qty) ?? 0;
+        var consumed = await ConsumedQty(factoryId, stockId);
         var returned = await db.StockMoves.Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.Return)
             .SumAsync(m => (decimal?)m.Qty) ?? 0;
-        return issued - returned;
+        var open = issued - consumed - returned;
+        return open < 0 ? 0 : open;
+    }
+
+    public async Task<decimal> FactoryDebtQty(int factoryId, int stockId)
+    {
+        var issues = await db.StockMoves
+            .Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.Issue)
+            .ToListAsync();
+
+        decimal leftover = 0;
+        decimal manual = 0;
+        foreach (var m in issues)
+        {
+            if (m.UsedQty is decimal used)
+                leftover += m.Qty - used;
+            else if (!IsProductionIssue(m))
+                manual += m.Qty;
+        }
+
+        var returned = await db.StockMoves.Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.Return)
+            .SumAsync(m => (decimal?)m.Qty) ?? 0;
+        var debtUses = await db.StockMoves
+            .Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.DebtUse)
+            .ToListAsync();
+        var usedFromDebt = debtUses.Sum(m => m.UsedQty ?? m.Qty);
+        var debt = leftover + manual - returned - usedFromDebt;
+        return debt < 0 ? 0 : debt;
+    }
+
+    private async Task<decimal> ConsumedQty(int factoryId, int stockId)
+    {
+        var fromIssue = await db.StockMoves
+            .Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.Issue && m.UsedQty != null)
+            .SumAsync(m => (decimal?)m.UsedQty) ?? 0;
+        var fromDebt = await db.StockMoves
+            .Where(m => m.FactoryId == factoryId && m.StockId == stockId && m.Type == StockMoveType.DebtUse && m.UsedQty != null)
+            .SumAsync(m => (decimal?)m.UsedQty) ?? 0;
+        return fromIssue + fromDebt;
+    }
+
+    private static bool IsProductionIssue(StockMove m)
+    {
+        if (m.ProductionOrderId != null) return true;
+        var note = m.Note ?? "";
+        return note.StartsWith("İstehsalat", StringComparison.OrdinalIgnoreCase)
+            || note.StartsWith("Borca verildi", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<List<WarehouseLoan>> ApplyMaterialsAsync(
@@ -442,9 +553,31 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
             ?? throw new InvalidOperationException("Müştəri tapılmadı.");
         var prodNote = $"İstehsalat — {order.ProductName} ({party.Name})";
         var loans = new List<WarehouseLoan>();
+        var reservedDebt = new Dictionary<int, decimal>();
         foreach (var need in needs)
         {
             if (need.Qty <= 0) throw new InvalidOperationException("Xammal sayı yanlışdır.");
+            if (need.FromFactoryDebt)
+            {
+                if (need.StockId is not > 0) throw new InvalidOperationException("Zavod borcu üçün xammal seçin.");
+                var stock = await db.RawStocks.FirstOrDefaultAsync(s => s.Id == need.StockId && s.FactoryId == factoryId)
+                    ?? throw new InvalidOperationException("Stok tapılmadı.");
+                var available = await FactoryDebtQty(factoryId, stock.Id) - reservedDebt.GetValueOrDefault(stock.Id);
+                if (need.Qty - available > 0.0001m)
+                    throw new InvalidOperationException($"'{stock.Name}' üçün zavod borcu {available} ədəddir.");
+                reservedDebt[stock.Id] = reservedDebt.GetValueOrDefault(stock.Id) + need.Qty;
+                db.StockMoves.Add(new StockMove
+                {
+                    FactoryId = factoryId,
+                    StockId = stock.Id,
+                    Type = StockMoveType.DebtUse,
+                    Qty = need.Qty,
+                    At = at.Date,
+                    Note = $"Zavod borcundan istifadə — {order.ProductName} ({party.Name})",
+                    ProductionOrderId = order.Id
+                });
+                continue;
+            }
             var remaining = need.Qty;
             List<RawStock> pool;
             if (need.StockId is > 0)
@@ -537,6 +670,7 @@ public class WarehouseEngine(AppDbContext db, MailService mail)
 
         foreach (var m in moves)
         {
+            if (m.Type == StockMoveType.DebtUse) continue;
             if (m.StockId is int sid)
             {
                 var stock = await db.RawStocks.FirstOrDefaultAsync(s => s.Id == sid && s.FactoryId == factoryId);
