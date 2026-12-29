@@ -62,7 +62,6 @@ using (var scope = app.Services.CreateScope())
             ALTER TABLE SalaryPayments ADD IsAdvance bit NOT NULL CONSTRAINT DF_SalaryPayments_IsAdvance DEFAULT 0;
         IF COL_LENGTH('SalaryAssignments', 'PeriodStart') IS NULL
             ALTER TABLE SalaryAssignments ADD PeriodStart datetime2 NOT NULL CONSTRAINT DF_SalaryAssignments_PeriodStart DEFAULT '19000101';
-        UPDATE SalaryAssignments SET PeriodStart = '19000101' WHERE Mode = 2 AND PeriodStart > '19000101';
         IF COL_LENGTH('CustomerDeals', 'Phone') IS NULL
             ALTER TABLE CustomerDeals ADD Phone nvarchar(40) NOT NULL CONSTRAINT DF_CustomerDeals_Phone DEFAULT '';
         IF COL_LENGTH('CustomerDeals', 'Email') IS NULL

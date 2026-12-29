@@ -43,8 +43,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         var rows = emps.Where(e => ids.Contains(e.Id)).Select(e =>
         {
             var a = assigns.Where(x => x.EmployeeId == e.Id).OrderByDescending(x => x.Year).ThenByDescending(x => x.Month).FirstOrDefault();
-            var fig = MonthFigures(a, pays.Where(x => x.EmployeeId == e.Id), deds.Where(x => x.EmployeeId == e.Id), y, m);
-            var prev = MonthFigures(a, pays.Where(x => x.EmployeeId == e.Id), deds.Where(x => x.EmployeeId == e.Id), py, pm);
+            var fig = MonthFigures(a, e.HireDate, pays.Where(x => x.EmployeeId == e.Id), deds.Where(x => x.EmployeeId == e.Id), y, m);
+            var prev = MonthFigures(a, e.HireDate, pays.Where(x => x.EmployeeId == e.Id), deds.Where(x => x.EmployeeId == e.Id), py, pm);
             var snap = fig.Snap;
             return new
             {
@@ -107,8 +107,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         var y = at.Year;
         var m = at.Month;
         var (py, pm) = PrevMonth(y, m);
-        var fig = MonthFigures(a, pays, deds, y, m);
-        var prev = MonthFigures(a, pays, deds, py, pm);
+        var fig = MonthFigures(a, e.HireDate, pays, deds, y, m);
+        var prev = MonthFigures(a, e.HireDate, pays, deds, py, pm);
         return Ok(new
         {
             employeeId,
@@ -142,7 +142,7 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
 
         var latest = assigns.FirstOrDefault();
         var (y, m) = ResolveMonth(year, month, null);
-        var fig = MonthFigures(latest, pays, deds, y, m);
+        var fig = MonthFigures(latest, e.HireDate, pays, deds, y, m);
         var snap = fig.Snap;
 
         return Ok(new
@@ -194,7 +194,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
     [HttpPost("assign")]
     public Task<IActionResult> Assign(AssignDto dto) => RequireFactory(async fid =>
     {
-        if (!await Db.Employees.AnyAsync(e => e.Id == dto.EmployeeId && e.FactoryId == fid))
+        var emp = await Db.Employees.FirstOrDefaultAsync(e => e.Id == dto.EmployeeId && e.FactoryId == fid);
+        if (emp is null)
             return BadRequest(new { message = "İşçi tapılmadı." });
 
         var (mode, assigned, daily) = AssignedFrom(dto);
@@ -210,7 +211,7 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
                 EmployeeId = dto.EmployeeId,
                 Year = today.Year,
                 Month = today.Month,
-                PeriodStart = new DateTime(1900, 1, 1)
+                PeriodStart = SalaryStartOnAssign(emp.HireDate, today)
             };
             Db.SalaryAssignments.Add(existing);
         }
@@ -218,7 +219,6 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         existing.DailyRateQepik = daily;
         existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
         existing.AssignedQepik = assigned;
-        if (mode == PayMode.Daily) existing.PeriodStart = new DateTime(1900, 1, 1);
         await Db.SaveChangesAsync();
         return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
     });
@@ -235,7 +235,6 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         existing.DailyRateQepik = daily;
         existing.WorkedDays = mode == PayMode.Daily ? Math.Max(dto.WorkedDays, 1) : 0;
         existing.AssignedQepik = assigned;
-        if (mode == PayMode.Daily) existing.PeriodStart = new DateTime(1900, 1, 1);
         await Db.SaveChangesAsync();
         return Ok(new { existing.Id, assignedAzn = Money.FromQepik(assigned).ToAznString() });
     });
@@ -278,7 +277,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         await Db.SaveChangesAsync();
         var pays = await Db.SalaryPayments.Where(p => p.FactoryId == fid && p.EmployeeId == dto.EmployeeId).ToListAsync();
         var deds = await Db.SalaryDeductions.Where(d => d.FactoryId == fid && d.EmployeeId == dto.EmployeeId).ToListAsync();
-        var fig = MonthFigures(assignment, pays, deds, dto.PaidAt.Year, dto.PaidAt.Month);
+        var hired = await Db.Employees.Where(e => e.Id == dto.EmployeeId && e.FactoryId == fid).Select(e => e.HireDate).FirstAsync();
+        var fig = MonthFigures(assignment, hired, pays, deds, dto.PaidAt.Year, dto.PaidAt.Month);
         return Ok(new
         {
             cashAzn = Money.FromQepik(cash).ToAznString(),
@@ -311,7 +311,8 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
         var assignment = await Db.SalaryAssignments.FirstOrDefaultAsync(a => a.FactoryId == fid && a.EmployeeId == row.EmployeeId);
         var pays = await Db.SalaryPayments.Where(p => p.FactoryId == fid && p.EmployeeId == row.EmployeeId).ToListAsync();
         var deds = await Db.SalaryDeductions.Where(d => d.FactoryId == fid && d.EmployeeId == row.EmployeeId).ToListAsync();
-        var fig = MonthFigures(assignment, pays, deds, row.PaidAt.Year, row.PaidAt.Month);
+        var hired = await Db.Employees.Where(e => e.Id == row.EmployeeId && e.FactoryId == fid).Select(e => e.HireDate).FirstAsync();
+        var fig = MonthFigures(assignment, hired, pays, deds, row.PaidAt.Year, row.PaidAt.Month);
         return Ok(new
         {
             cashAzn = Money.FromQepik(cash).ToAznString(),
@@ -379,20 +380,47 @@ public class PayrollController(AppDbContext db) : FactoryApiController(db)
 
     private readonly record struct PeriodFig(PayrollSnapshot Snap, long PayAdv, long PayCash, long KindAll, long LegacyAdv);
 
-    private static PeriodFig MonthFigures(SalaryAssignment? a, IEnumerable<SalaryPayment> pays, IEnumerable<SalaryDeduction> deds, int year, int month)
+    private static PeriodFig MonthFigures(SalaryAssignment? a, DateTime hireDate, IEnumerable<SalaryPayment> pays, IEnumerable<SalaryDeduction> deds, int year, int month)
     {
         var p = pays.Where(x => InMonth(x.PaidAt, year, month)).ToList();
         var d = deds.Where(x => InMonth(x.AppliedAt, year, month)).ToList();
         var payAdv = p.Where(x => x.IsAdvance).Sum(x => x.CashQepik);
         var payCash = p.Where(x => !x.IsAdvance).Sum(x => x.CashQepik);
         var kind = p.Sum(x => x.InKindQepik);
+        var assigned = a is not null && SalaryApplies(a, hireDate, year, month) ? a.AssignedQepik : 0;
         var snap = LedgerCalculator.Payroll(
-            a?.AssignedQepik ?? 0,
+            assigned,
             0,
             d.Sum(x => x.AmountQepik),
             p.Sum(x => x.CashQepik),
             kind);
         return new PeriodFig(snap, payAdv, payCash, kind, 0);
+    }
+
+    private static bool SalaryApplies(SalaryAssignment a, DateTime hireDate, int year, int month)
+    {
+        var monthEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+        if (hireDate.Date > monthEnd) return false;
+        return SalaryStart(a, hireDate) <= monthEnd;
+    }
+
+    private static DateTime SalaryStart(SalaryAssignment a, DateTime hireDate)
+    {
+        DateTime start;
+        if (a.PeriodStart.Year >= 2000)
+            start = a.PeriodStart.Date;
+        else if (a.Year >= 2000 && a.Month is >= 1 and <= 12)
+            start = new DateTime(a.Year, a.Month, 1);
+        else
+            start = a.CreatedAt == default ? hireDate.Date : a.CreatedAt.Date;
+
+        return hireDate.Date > start ? hireDate.Date : start;
+    }
+
+    private static DateTime SalaryStartOnAssign(DateTime hireDate, DateTime today)
+    {
+        var monthStart = new DateTime(today.Year, today.Month, 1);
+        return hireDate.Date > monthStart ? hireDate.Date : monthStart;
     }
 
     private static bool InMonth(DateTime at, int year, int month) => at.Year == year && at.Month == month;
