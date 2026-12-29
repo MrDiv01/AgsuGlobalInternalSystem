@@ -100,6 +100,48 @@ using (var scope = app.Services.CreateScope())
             );
             CREATE INDEX IX_PayablePayments_FactoryId_PaidAt ON dbo.PayablePayments (FactoryId, PaidAt);
         END
+        IF OBJECT_ID(N'dbo.BlendSpiritStocks', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.BlendSpiritStocks (
+                Id int IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                FactoryId int NOT NULL,
+                Liter decimal(18,4) NOT NULL,
+                Ton decimal(18,4) NOT NULL,
+                PriceQepik bigint NULL,
+                ScaleMaxTon decimal(18,4) NOT NULL
+            );
+            CREATE UNIQUE INDEX IX_BlendSpiritStocks_FactoryId ON dbo.BlendSpiritStocks (FactoryId);
+        END
+        IF OBJECT_ID(N'dbo.BlendDrinks', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.BlendDrinks (
+                Id int IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                FactoryId int NOT NULL,
+                Kind int NOT NULL,
+                Liter decimal(18,4) NULL,
+                Ton decimal(18,4) NULL,
+                PriceQepik bigint NULL,
+                At datetime2 NOT NULL,
+                UpdatedAt datetime2 NOT NULL
+            );
+            CREATE INDEX IX_BlendDrinks_FactoryId_At ON dbo.BlendDrinks (FactoryId, At);
+        END
+        IF OBJECT_ID(N'dbo.BlendSpiritMoves', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.BlendSpiritMoves (
+                Id int IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                FactoryId int NOT NULL,
+                Kind int NOT NULL,
+                Liter decimal(18,4) NOT NULL,
+                Ton decimal(18,4) NOT NULL,
+                BalanceLiter decimal(18,4) NOT NULL,
+                BalanceTon decimal(18,4) NOT NULL,
+                Reason nvarchar(400) NOT NULL,
+                DrinkId int NULL,
+                At datetime2 NOT NULL
+            );
+            CREATE INDEX IX_BlendSpiritMoves_FactoryId_At ON dbo.BlendSpiritMoves (FactoryId, At);
+        END
         """);
     await DbSeeder.SeedAsync(db);
     await DbSeeder.CollapseSalaryAssignmentsAsync(db);

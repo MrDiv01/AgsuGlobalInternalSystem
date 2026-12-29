@@ -25,6 +25,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<ProductionOrder> ProductionOrders => Set<ProductionOrder>();
     public DbSet<FinishedStock> FinishedStocks => Set<FinishedStock>();
     public DbSet<PayablePayment> PayablePayments => Set<PayablePayment>();
+    public DbSet<BlendSpiritStock> BlendSpiritStocks => Set<BlendSpiritStock>();
+    public DbSet<BlendDrink> BlendDrinks => Set<BlendDrink>();
+    public DbSet<BlendSpiritMove> BlendSpiritMoves => Set<BlendSpiritMove>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -120,5 +123,28 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         b.Entity<StaffWithdrawal>().HasOne(x => x.StaffMember).WithMany().HasForeignKey(x => x.StaffMemberId);
         b.Entity<FinishedStock>().HasOne(x => x.Party).WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
+
+        b.Entity<BlendSpiritStock>(e =>
+        {
+            e.HasIndex(x => x.FactoryId).IsUnique();
+            e.Property(x => x.Liter).HasPrecision(18, 4);
+            e.Property(x => x.Ton).HasPrecision(18, 4);
+            e.Property(x => x.ScaleMaxTon).HasPrecision(18, 4);
+        });
+        b.Entity<BlendDrink>(e =>
+        {
+            e.Property(x => x.Liter).HasPrecision(18, 4);
+            e.Property(x => x.Ton).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.FactoryId, x.At });
+        });
+        b.Entity<BlendSpiritMove>(e =>
+        {
+            e.Property(x => x.Liter).HasPrecision(18, 4);
+            e.Property(x => x.Ton).HasPrecision(18, 4);
+            e.Property(x => x.BalanceLiter).HasPrecision(18, 4);
+            e.Property(x => x.BalanceTon).HasPrecision(18, 4);
+            e.Property(x => x.Reason).HasMaxLength(400);
+            e.HasIndex(x => new { x.FactoryId, x.At });
+        });
     }
 }

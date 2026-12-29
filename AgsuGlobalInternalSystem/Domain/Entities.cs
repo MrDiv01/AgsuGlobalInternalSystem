@@ -278,3 +278,56 @@ public class PayablePayment
     public string? ReceiptPath { get; set; }
     public string Note { get; set; } = "";
 }
+
+public enum BlendDrinkKind
+{
+    Cubus = 1,
+    Araq = 2,
+    Konyak = 3,
+    Caxir = 4,
+    Spirt = 5
+}
+
+public enum BlendSpiritMoveKind
+{
+    Receipt = 1,
+    AraqUse = 2,
+    Unexpected = 3,
+    Adjust = 4
+}
+
+public class BlendSpiritStock
+{
+    public int Id { get; set; }
+    public int FactoryId { get; set; }
+    public decimal Liter { get; set; }
+    public decimal Ton { get; set; }
+    public long? PriceQepik { get; set; }
+    public decimal ScaleMaxTon { get; set; }
+}
+
+public class BlendDrink
+{
+    public int Id { get; set; }
+    public int FactoryId { get; set; }
+    public BlendDrinkKind Kind { get; set; }
+    public decimal? Liter { get; set; }
+    public decimal? Ton { get; set; }
+    public long? PriceQepik { get; set; }
+    public DateTime At { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class BlendSpiritMove
+{
+    public int Id { get; set; }
+    public int FactoryId { get; set; }
+    public BlendSpiritMoveKind Kind { get; set; }
+    public decimal Liter { get; set; }
+    public decimal Ton { get; set; }
+    public decimal BalanceLiter { get; set; }
+    public decimal BalanceTon { get; set; }
+    public string Reason { get; set; } = "";
+    public int? DrinkId { get; set; }
+    public DateTime At { get; set; } = DateTime.UtcNow;
+}

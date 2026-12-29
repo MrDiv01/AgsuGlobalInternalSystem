@@ -8,7 +8,8 @@
   const state = {
     lang: localStorage.getItem("agsu.lang") || "az",
     screen: "boot", me: null, page: "dash", email: "", devOtp: null, cat: "Box", navGroup: null, menuOpen: false,
-    whPartyId: null, finPartyId: null, payYear: 0, payMonth: 0, payablesYear: 0, payablesMonth: 0
+    whPartyId: null, finPartyId: null, payYear: 0, payMonth: 0, payablesYear: 0, payablesMonth: 0,
+    kupajKind: "", kupajFrom: "", kupajTo: ""
   };
 
   const t = (k) => (I18N[state.lang] || I18N.az)[k] || k;
@@ -152,7 +153,7 @@
   const navGroups = [
     { id: "hr", title: "groupHr", items: [["dash", "dash"], ["employees", "employees"], ["payroll", "payroll"], ["staff", "staff"]] },
     { id: "fin", title: "groupFin", items: [["expenses", "expenses"], ["customers", "customers"], ["payables", "payables"], ["stats", "stats"]] },
-    { id: "wh", title: "groupWh", items: [["parties", "parties"], ["warehouse", "warehouse"], ["production", "production"], ["finished", "finished"], ["returns", "returns"], ["factoryDebt", "factoryDebt"], ["sales", "sales"]] },
+    { id: "wh", title: "groupWh", items: [["parties", "parties"], ["warehouse", "warehouse"], ["kupaj", "kupaj"], ["production", "production"], ["finished", "finished"], ["returns", "returns"], ["factoryDebt", "factoryDebt"], ["sales", "sales"]] },
     { id: "sys", title: "groupSys", admin: true, items: [["users", "users"], ["factories", "factories"]] }
   ];
   const groupFor = (page) => navGroups.find(g => g.items.some(i => i[0] === page))?.id || "hr";
@@ -171,6 +172,7 @@
     stats: ic('<path d="M4 19V9"/><path d="M12 19V5"/><path d="M20 19v-7"/>'),
     parties: ic('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
     warehouse: ic('<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/>'),
+    kupaj: ic('<path d="M8 3h8v4l3 4v10H5V11l3-4V3z"/><path d="M8 11h8"/>'),
     production: ic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2A1.7 1.7 0 0 0 8 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.6 15a1.7 1.7 0 0 0-1.5-1H2a2 2 0 1 1 0-4h.2A1.7 1.7 0 0 0 3.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 8 4.6 1.7 1.7 0 0 0 9 3.1V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 20.4 9a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1z"/>'),
     finished: ic('<path d="M21 8v13H3V8"/><path d="M1 4h22v4H1z"/><path d="M10 12h4"/>'),
     returns: ic('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>'),
@@ -1107,6 +1109,238 @@
     });
   }
 
+  const BLEND_KINDS = ["Cubus", "Araq", "Konyak", "Caxir", "Spirt"];
+  const LITERS_PER_TON = 1000;
+  const drinkName = (kind) => t("drink" + kind);
+  const qtyText = (v) => (v === null || v === undefined || v === "") ? t("none") : String(v);
+  const optNum = (v) => {
+    if (v === null || v === undefined || String(v).trim() === "") return null;
+    const n = Money.parse(v);
+    return Number.isFinite(n) ? n : null;
+  };
+  function bindLiterTon(modal) {
+    const liter = modal.querySelector("[name=liter]");
+    const ton = modal.querySelector("[name=ton]");
+    if (!liter || !ton) return;
+    liter.oninput = () => {
+      if (liter.value === "") { ton.value = ""; return; }
+      ton.value = (Money.parse(liter.value) / LITERS_PER_TON).toFixed(4).replace(/\.?0+$/, "");
+    };
+    ton.oninput = () => {
+      if (ton.value === "") { liter.value = ""; return; }
+      liter.value = (Money.parse(ton.value) * LITERS_PER_TON).toFixed(4).replace(/\.?0+$/, "");
+    };
+  }
+
+  async function pageKupaj() {
+    const data = await api("/api/blend");
+    const s = data.spirit || {};
+    const drinks = data.drinks || [];
+    const history = data.history || [];
+    const dayOf = (at) => String(at || "").slice(0, 10);
+    const inRange = (at) => {
+      const d = dayOf(at);
+      if (state.kupajFrom && d < state.kupajFrom) return false;
+      if (state.kupajTo && d > state.kupajTo) return false;
+      return true;
+    };
+    const sumField = (rows, key) => rows.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+    const qtyPair = (liter, ton) => `${esc(liter)} ${t("liter")} / ${esc(ton)} ${t("ton")}`;
+    const beforeOf = (r) => {
+      if (r.beforeLiter != null && r.beforeTon != null) return { liter: r.beforeLiter, ton: r.beforeTon };
+      const out = r.kind === "AraqUse" || r.kind === "Unexpected";
+      const dLiter = out ? -Number(r.liter) : Number(r.liter);
+      const dTon = out ? -Number(r.ton) : Number(r.ton);
+      return { liter: Number(r.balanceLiter) - dLiter, ton: Number(r.balanceTon) - dTon };
+    };
+    const datedDrinks = drinks.filter(r => inRange(r.at));
+    const datedHistory = history.filter(r => inRange(r.at));
+    const viewDrinks = datedDrinks.filter(r => !state.kupajKind || r.kind === state.kupajKind);
+    const viewHistory = datedHistory.filter(r => {
+      if (!state.kupajKind) return true;
+      if (state.kupajKind === "Araq") return r.kind === "AraqUse";
+      if (state.kupajKind === "Spirt") return r.kind === "Receipt" || r.kind === "Adjust";
+      return false;
+    });
+    const lostSpirit = datedHistory.filter(r => r.kind === "Unexpected");
+    const araqIn = datedDrinks.filter(r => r.kind === "Araq");
+    const araqLiter = sumField(araqIn, "liter");
+    const araqTon = sumField(araqIn, "ton");
+    const prodLiter = araqLiter / 2.5;
+    const prodTon = araqTon / 2.5;
+    const amount = viewDrinks.reduce((n, r) => n + (r.priceAzn ? Money.fromAzn(r.priceAzn) : 0), 0);
+    const pct = Math.max(0, Math.min(100, Number(s.scalePercent) || 0));
+    shell(`<div>
+      <div class="cards">
+        <div class="card"><div class="k">${t("spiritToProd")}</div><div class="v qty">${qtyPair(prodLiter, prodTon)}</div></div>
+        <div class="card"><div class="k">${t("spiritUnexpected")}</div><div class="v qty">${qtyPair(sumField(lostSpirit, "liter"), sumField(lostSpirit, "ton"))}</div></div>
+        <div class="card"><div class="k">${t("araqFromProd")}</div><div class="v qty">${qtyPair(araqLiter, araqTon)}</div></div>
+        <div class="card"><div class="k">${t("amount")}</div><div class="v">${esc(Money.fmt(amount))}</div></div>
+      </div>
+      <div class="card">
+        <div class="k">${t("spiritScale")} · ${esc(pct)}%</div>
+        <div class="spirit-gauge"><span style="width:${pct}%"></span></div>
+        <p class="muted">${t("spiritQty")}: ${esc(s.ton ?? 0)} ${t("ton")} / ${esc(s.liter ?? 0)} ${t("liter")}. ${t("araqYield")}: 2.5 × ${esc(s.ton ?? 0)} = ${esc(s.araqTon ?? 0)} ${t("ton")}</p>
+      </div>
+      <div class="toolbar filters">
+        <div><label>${t("kind")}</label>
+          <select id="kp-kind">
+            <option value="">${t("all")}</option>
+            ${BLEND_KINDS.map(k => `<option value="${k}" ${state.kupajKind === k ? "selected" : ""}>${esc(drinkName(k))}</option>`).join("")}
+          </select>
+        </div>
+        <div><label>${t("fromDate")}</label><input id="kp-from" type="date" value="${esc(state.kupajFrom)}"></div>
+        <div><label>${t("toDate")}</label><input id="kp-to" type="date" value="${esc(state.kupajTo)}"></div>
+        <button class="btn" id="kp-go">${t("apply")}</button>
+        <button class="btn ghost" type="button" id="kp-reset">${t("reset")}</button>
+      </div>
+      <div class="toolbar mt">
+        <button class="btn plus" id="add-drink" title="${t("addDrink")}">+</button>
+        <button class="btn" id="add-spirit">${t("addSpirit")}</button>
+        <button class="btn ghost" id="unexp">${t("unexpected")}</button>
+      </div>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("kind")}</th><th>${t("liter")}</th><th>${t("ton")}</th><th>${t("price")}</th><th></th>
+      </tr></thead><tbody>
+      ${viewDrinks.map(r => `<tr>
+        <td>${esc(r.at)}</td><td>${esc(drinkName(r.kind))}</td>
+        <td>${esc(qtyText(r.liter))}</td><td>${esc(qtyText(r.ton))}</td>
+        <td class="money">${r.priceAzn ? esc(r.priceAzn) : t("none")}</td>
+        <td>
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="6" class="empty">${t("empty")}</td></tr>`}
+      </tbody></table></div>
+      <h3 class="mt">${t("spiritHistory")}</h3>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("kind")}</th>
+        <th>${t("spiritBefore")}</th><th>${t("liter")}</th><th>${t("ton")}</th>
+        <th>${t("remaining")}</th><th>${t("reason")}</th>
+      </tr></thead><tbody>
+      ${viewHistory.map(r => {
+        const before = beforeOf(r);
+        return `<tr>
+        <td>${esc(r.at)}</td><td>${esc(t("blendMove" + r.kind))}</td>
+        <td>${esc(before.ton)} ${t("ton")} / ${esc(before.liter)} ${t("liter")}</td>
+        <td>${esc(r.liter)}</td><td>${esc(r.ton)}</td>
+        <td>${esc(r.balanceTon)} ${t("ton")} / ${esc(r.balanceLiter)} ${t("liter")}</td>
+        <td>${esc(r.reason || t("none"))}</td>
+      </tr>`;
+      }).join("") || `<tr><td colspan="7" class="empty">${t("empty")}</td></tr>`}
+      </tbody></table></div>
+    </div>`);
+
+    root.querySelector("#kp-go").onclick = () => {
+      state.kupajKind = root.querySelector("#kp-kind").value;
+      state.kupajFrom = root.querySelector("#kp-from").value;
+      state.kupajTo = root.querySelector("#kp-to").value;
+      render();
+    };
+    root.querySelector("#kp-reset").onclick = () => {
+      state.kupajKind = "";
+      state.kupajFrom = "";
+      state.kupajTo = "";
+      render();
+    };
+
+    const spiritModal = () => {
+      const m = openModal(`<h3>${t("addSpirit")}</h3>
+        <p class="muted">${t("literTonHint")}</p>
+        <form id="sf" class="stack mt">
+          <div class="grid2">
+            <div><label>${t("liter")}</label><input name="liter" type="number" step="0.0001" value=""></div>
+            <div><label>${t("ton")}</label><input name="ton" type="number" step="0.0001" value=""></div>
+          </div>
+          <label>${t("price")}</label><input name="priceAzn" type="number" step="0.01" value="${esc(s.priceAzn || "")}">
+          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+        </form>`);
+      bindLiterTon(m);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#sf").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const body = { liter: optNum(fd.get("liter")), ton: optNum(fd.get("ton")), priceAzn: optNum(fd.get("priceAzn")) };
+        try {
+          await api("/api/blend/spirit", { method: "POST", body: JSON.stringify(body) });
+          closeModal(); toast("OK"); render();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+
+    const drinkModal = (row) => {
+      const kind = row?.kind || "Cubus";
+      const m = openModal(`<h3>${row ? t("edit") : t("addDrink")}</h3>
+        <form id="df" class="stack mt">
+          <label>${t("kind")}</label>
+          <select name="kind">${BLEND_KINDS.map(k => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(drinkName(k))}</option>`).join("")}</select>
+          <p class="muted" id="araq-hint" style="display:${kind === "Araq" ? "" : "none"}">${t("araqSpiritHint")}</p>
+          <p class="muted">${t("literTonHint")}</p>
+          <div class="grid2">
+            <div><label>${t("liter")}</label><input name="liter" type="number" step="0.0001" value="${row?.liter ?? ""}"></div>
+            <div><label>${t("ton")}</label><input name="ton" type="number" step="0.0001" value="${row?.ton ?? ""}"></div>
+          </div>
+          <label>${t("price")}</label><input name="priceAzn" type="number" step="0.01" value="${row?.priceAzn ?? ""}">
+          <label>${t("date")}</label><input name="at" type="date" value="${esc(row?.at || today())}">
+          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+        </form>`);
+      bindLiterTon(m);
+      m.querySelector("[name=kind]").onchange = () => {
+        m.querySelector("#araq-hint").style.display = m.querySelector("[name=kind]").value === "Araq" ? "" : "none";
+      };
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#df").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const body = {
+          kind: fd.get("kind"),
+          liter: optNum(fd.get("liter")),
+          ton: optNum(fd.get("ton")),
+          priceAzn: optNum(fd.get("priceAzn")),
+          at: fd.get("at")
+        };
+        try {
+          if (row) await api("/api/blend/drinks/" + row.id, { method: "PUT", body: JSON.stringify(body) });
+          else await api("/api/blend/drinks", { method: "POST", body: JSON.stringify(body) });
+          closeModal(); toast("OK"); render();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+
+    root.querySelector("#add-drink").onclick = () => drinkModal(null);
+    root.querySelector("#add-spirit").onclick = () => spiritModal();
+    root.querySelector("#unexp").onclick = () => {
+      const m = openModal(`<h3>${t("unexpected")}</h3>
+        <p class="muted">${t("literTonHint")}</p>
+        <form id="uf" class="stack mt">
+          <label>${t("reason")}</label><input name="reason" required>
+          <div class="grid2">
+            <div><label>${t("liter")}</label><input name="liter" type="number" step="0.0001"></div>
+            <div><label>${t("ton")}</label><input name="ton" type="number" step="0.0001"></div>
+          </div>
+          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+        </form>`);
+      bindLiterTon(m);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#uf").onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api("/api/blend/unexpected", { method: "POST", body: JSON.stringify({
+            reason: fd.get("reason"), liter: optNum(fd.get("liter")), ton: optNum(fd.get("ton"))
+          }) });
+          closeModal(); toast("OK"); render();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => drinkModal(viewDrinks.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeleteDrink"))) return;
+      try { await api("/api/blend/drinks/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
+  }
+
   async function pageWarehouse() {
     const [parties, stock] = await Promise.all([api("/api/parties"), api("/api/warehouse/stock")]);
     const aznStr = q => Money.toAzn(q).toFixed(2);
@@ -1503,6 +1737,7 @@
     const ownerName = parties.find(p => p.id == state.finPartyId)?.name || t("customer");
     if (!state.finPartyId) {
       shell(`<div class="toolbar"><button class="btn" id="add">${t("receiveFinished")}</button></div>
+        ${openOrders.length ? "" : `<p class="muted">${t("noOpenProductionHint")}</p>`}
         <p class="muted">${t("customerProducts")}</p>
         <div class="card table-card"><table><thead><tr>
           <th>${t("customer")}</th><th>${t("itemCount")}</th><th>${t("qty")}</th>
@@ -1519,6 +1754,7 @@
           <button class="btn ghost" id="fin-back">${t("backToCustomers")}</button>
           <button class="btn" id="add">${t("receiveFinished")}</button>
         </div>
+        ${openOrders.length ? "" : `<p class="muted">${t("noOpenProductionHint")}</p>`}
         <h3>${esc(ownerName)}</h3>
         <div class="card table-card"><table><thead><tr>
           <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th>
@@ -1552,7 +1788,19 @@
         };
         return;
       }
-      if (!openOrders.length) { toast(t("noOpenProduction"), true); return; }
+      if (!openOrders.length) {
+        const m = openModal(`<h3>${t("receiveFinished")}</h3>
+          <p class="mt">${t("noOpenProductionHint")}</p>
+          <div class="row mt"><button class="btn" id="go-prod">${t("goToProduction")}</button>${cancelBtn()}</div>`);
+        m.querySelector("#cx").onclick = closeModal;
+        m.querySelector("#go-prod").onclick = () => {
+          closeModal();
+          state.page = "production";
+          state.navGroup = groupFor(state.page);
+          render();
+        };
+        return;
+      }
       const m = openModal(`<h3>${t("receiveFinished")}</h3><form id="ff" class="stack mt">
         <p class="muted">${t("receiveHint")}</p>
         <label>${t("selectProduction")}</label>
@@ -1605,7 +1853,7 @@
         } catch (err) { toast(err.message, true); }
       };
     };
-    root.querySelector("#add").onclick = () => openFin(null);
+    root.querySelector("#add").onclick = () => openFin(null).catch(err => toast(err.message, true));
     if (!state.finPartyId) {
       root.querySelectorAll("tr[data-party]").forEach(tr => {
         tr.onclick = () => { state.finPartyId = tr.dataset.party; render(); };
@@ -2191,7 +2439,7 @@
       if (state.screen === "factory") return factoryView();
       const pages = {
         dash: pageDash, employees: pageEmployees, payroll: pagePayroll, staff: pageStaff,
-        expenses: pageExpenses, customers: pageCustomers, payables: pagePayables, parties: pageParties, warehouse: pageWarehouse,
+        expenses: pageExpenses, customers: pageCustomers, payables: pagePayables, parties: pageParties, warehouse: pageWarehouse, kupaj: pageKupaj,
         production: pageProduction, finished: pageFinished, returns: pageReturns,
         factoryDebt: pageFactoryDebt, sales: pageSales, stats: pageStats,
         users: pageUsers, factories: pageFactories
