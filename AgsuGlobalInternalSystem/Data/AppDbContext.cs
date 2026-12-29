@@ -24,6 +24,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<WarehouseLoan> WarehouseLoans => Set<WarehouseLoan>();
     public DbSet<ProductionOrder> ProductionOrders => Set<ProductionOrder>();
     public DbSet<FinishedStock> FinishedStocks => Set<FinishedStock>();
+    public DbSet<PayablePayment> PayablePayments => Set<PayablePayment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -105,6 +106,16 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(x => x.Qty).HasPrecision(18, 4);
             e.HasIndex(x => new { x.FactoryId, x.PartyId, x.Name });
+        });
+
+        b.Entity<PayablePayment>(e =>
+        {
+            e.Property(x => x.Qty).HasPrecision(18, 4);
+            e.Property(x => x.SupplierName).HasMaxLength(180).IsRequired();
+            e.Property(x => x.ProductName).HasMaxLength(180).IsRequired();
+            e.Property(x => x.ReceiptPath).HasMaxLength(260);
+            e.Property(x => x.Note).HasMaxLength(400);
+            e.HasIndex(x => new { x.FactoryId, x.PaidAt });
         });
 
         b.Entity<StaffWithdrawal>().HasOne(x => x.StaffMember).WithMany().HasForeignKey(x => x.StaffMemberId);

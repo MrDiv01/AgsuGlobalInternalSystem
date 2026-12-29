@@ -1,6 +1,7 @@
 using AgsuGlobalInternalSystem.Data;
 using AgsuGlobalInternalSystem.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -43,6 +44,12 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         };
     });
 builder.Services.AddAuthorization();
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
+});
 
 var app = builder.Build();
 
@@ -76,6 +83,24 @@ using (var scope = app.Services.CreateScope())
             ALTER TABLE ProductionOrders ADD CompletedAt datetime2 NULL;
         IF COL_LENGTH('StockMoves', 'UsedQty') IS NULL
             ALTER TABLE StockMoves ADD UsedQty decimal(18,4) NULL;
+        IF OBJECT_ID(N'dbo.PayablePayments', N'U') IS NULL
+        BEGIN
+            CREATE TABLE dbo.PayablePayments (
+                Id int IDENTITY(1,1) NOT NULL PRIMARY KEY,
+                FactoryId int NOT NULL,
+                PaidAt datetime2 NOT NULL,
+                SupplierName nvarchar(180) NOT NULL,
+                Category int NOT NULL,
+                ProductName nvarchar(180) NOT NULL,
+                Qty decimal(18,4) NOT NULL,
+                UnitPriceQepik bigint NOT NULL,
+                CashQepik bigint NOT NULL,
+                BankQepik bigint NOT NULL,
+                ReceiptPath nvarchar(260) NULL,
+                Note nvarchar(400) NOT NULL
+            );
+            CREATE INDEX IX_PayablePayments_FactoryId_PaidAt ON dbo.PayablePayments (FactoryId, PaidAt);
+        END
         """);
     await DbSeeder.SeedAsync(db);
     await DbSeeder.CollapseSalaryAssignmentsAsync(db);
@@ -83,7 +108,10 @@ using (var scope = app.Services.CreateScope())
     var web = scope.ServiceProvider.GetRequiredService<IWebHostEnvironment>();
     Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "invoices"));
     Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "idcards"));
+    Directory.CreateDirectory(Path.Combine(web.WebRootPath, "uploads", "receipts"));
 }
+
+app.UseForwardedHeaders();
 
 if (!app.Environment.IsDevelopment())
 {

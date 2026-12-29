@@ -43,7 +43,8 @@ public class AuthController(AppDbContext db, MailService mail, IHostEnvironment 
         });
         await db.SaveChangesAsync();
         await mail.SendAsync(user.Email, "AgsuGlobal OTP", $"<p>Təsdiq kodunuz: <b>{rng}</b></p><p>24 saatlıq sessiya üçün daxil edin.</p>");
-        return Ok(new { needsOtp = true, email = user.Email, devOtp = env.IsDevelopment() ? rng : null });
+        var showOtp = env.IsDevelopment() || !mail.Enabled;
+        return Ok(new { needsOtp = true, email = user.Email, devOtp = showOtp ? rng : null });
     }
 
     [HttpPost("otp")]

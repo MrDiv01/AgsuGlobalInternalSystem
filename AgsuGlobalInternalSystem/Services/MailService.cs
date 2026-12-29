@@ -17,6 +17,7 @@ public class MailOptions
 public class MailService(IOptions<MailOptions> options, ILogger<MailService> logger)
 {
     private readonly MailOptions _opt = options.Value;
+    public bool Enabled => _opt.Enabled && !string.IsNullOrWhiteSpace(_opt.Host);
 
     public async Task SendAsync(string to, string subject, string html, CancellationToken ct = default)
     {

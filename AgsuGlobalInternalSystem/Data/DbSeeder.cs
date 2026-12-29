@@ -11,21 +11,18 @@ public static class DbSeeder
         if (await db.Users.AnyAsync()) return;
 
         var hasher = new PasswordHasher<AppUser>();
-        var f1 = new Factory { Name = "Ağsu Zavodu", Code = "AGSU-1", IsActive = true };
-        var f2 = new Factory { Name = "Qablaşdırma Filialı", Code = "AGSU-2", IsActive = true };
+        var f1 = new Factory { Name = "Agsu", Code = "AGSU", IsActive = true };
+        var f2 = new Factory { Name = "Xankendi", Code = "XANKENDI", IsActive = true };
         db.Factories.AddRange(f1, f2);
         await db.SaveChangesAsync();
 
-        var admin = new AppUser { Email = "admin@agsuglobal.az", Role = UserRole.Admin, IsActive = true };
-        admin.PasswordHash = hasher.HashPassword(admin, "Admin@123");
-        var op = new AppUser { Email = "operator@agsuglobal.az", Role = UserRole.Operator, IsActive = true };
-        op.PasswordHash = hasher.HashPassword(op, "Operator@123");
-        db.Users.AddRange(admin, op);
+        var admin = new AppUser { Email = "agsummc@gmail.com", Role = UserRole.Admin, IsActive = true };
+        admin.PasswordHash = hasher.HashPassword(admin, "agsummc1");
+        db.Users.Add(admin);
         await db.SaveChangesAsync();
         db.UserFactories.AddRange(
             new UserFactory { UserId = admin.Id, FactoryId = f1.Id },
-            new UserFactory { UserId = admin.Id, FactoryId = f2.Id },
-            new UserFactory { UserId = op.Id, FactoryId = f1.Id });
+            new UserFactory { UserId = admin.Id, FactoryId = f2.Id });
         await db.SaveChangesAsync();
     }
 

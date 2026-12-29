@@ -262,3 +262,19 @@ public class FinishedStock
     public string Name { get; set; } = "";
     public decimal Qty { get; set; }
 }
+
+public class PayablePayment
+{
+    public int Id { get; set; }
+    public int FactoryId { get; set; }
+    public DateTime PaidAt { get; set; }
+    public string SupplierName { get; set; } = "";
+    public MaterialCategory Category { get; set; }
+    public string ProductName { get; set; } = "";
+    public decimal Qty { get; set; }
+    public long UnitPriceQepik { get; set; }
+    public long CashQepik { get; set; }
+    public long BankQepik { get; set; }
+    public string? ReceiptPath { get; set; }
+    public string Note { get; set; } = "";
+}

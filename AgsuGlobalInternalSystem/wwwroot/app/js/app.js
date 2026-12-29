@@ -7,7 +7,8 @@
 
   const state = {
     lang: localStorage.getItem("agsu.lang") || "az",
-    screen: "boot", me: null, page: "dash", email: "", devOtp: null, cat: "Box", navGroup: null, menuOpen: false
+    screen: "boot", me: null, page: "dash", email: "", devOtp: null, cat: "Box", navGroup: null, menuOpen: false,
+    whPartyId: null, finPartyId: null, payYear: 0, payMonth: 0, payablesYear: 0, payablesMonth: 0
   };
 
   const t = (k) => (I18N[state.lang] || I18N.az)[k] || k;
@@ -95,8 +96,8 @@
       <div class="row" style="justify-content:space-between"><div class="brand-login"><div class="brand-mark">AG</div><h1 class="logo">${t("brand")}</h1></div>${langBar()}</div>
       <p class="muted">${t("tagline")}</p>
       <form class="stack mt" id="login-form">
-        <div><label>${t("email")}</label><input name="email" type="email" required value="admin@agsuglobal.az"></div>
-        <div><label>${t("password")}</label><input name="password" type="password" required value="Admin@123"></div>
+        <div><label>${t("email")}</label><input name="email" type="email" required value=""></div>
+        <div><label>${t("password")}</label><input name="password" type="password" required value=""></div>
         <button class="btn" type="submit">${t("login")}</button>
       </form></div></div>`;
     bindLang(root);
@@ -150,7 +151,7 @@
 
   const navGroups = [
     { id: "hr", title: "groupHr", items: [["dash", "dash"], ["employees", "employees"], ["payroll", "payroll"], ["staff", "staff"]] },
-    { id: "fin", title: "groupFin", items: [["expenses", "expenses"], ["customers", "customers"], ["stats", "stats"]] },
+    { id: "fin", title: "groupFin", items: [["expenses", "expenses"], ["customers", "customers"], ["payables", "payables"], ["stats", "stats"]] },
     { id: "wh", title: "groupWh", items: [["parties", "parties"], ["warehouse", "warehouse"], ["production", "production"], ["finished", "finished"], ["returns", "returns"], ["factoryDebt", "factoryDebt"], ["sales", "sales"]] },
     { id: "sys", title: "groupSys", admin: true, items: [["users", "users"], ["factories", "factories"]] }
   ];
@@ -166,6 +167,7 @@
     staff: ic('<path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4z"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
     expenses: ic('<path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'),
     customers: ic('<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'),
+    payables: ic('<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/><path d="M8 14h4"/>'),
     stats: ic('<path d="M4 19V9"/><path d="M12 19V5"/><path d="M20 19v-7"/>'),
     parties: ic('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
     warehouse: ic('<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/>'),
@@ -234,6 +236,8 @@
     </div>`;
     bindLang(root);
     root.querySelectorAll("[data-page]").forEach(b => b.onclick = () => {
+      if (b.dataset.page === "warehouse") state.whPartyId = null;
+      if (b.dataset.page === "finished") state.finPartyId = null;
       state.page = b.dataset.page;
       state.navGroup = groupFor(state.page);
       state.menuOpen = false;
@@ -320,15 +324,38 @@
   }
 
   async function pagePayroll() {
-    const data = await api("/api/payroll");
+    if (!state.payYear) {
+      const now = new Date();
+      state.payYear = now.getFullYear();
+      state.payMonth = now.getMonth() + 1;
+    }
+    const data = await api(`/api/payroll?year=${state.payYear}&month=${state.payMonth}`);
     const emps = await api("/api/employees");
-    shell(`<div class="toolbar"><button class="btn" id="as">${t("assignSalary")}</button></div>
+    const monthName = t("m" + state.payMonth);
+    const prevNotice = (data.prevUnpaid || []).length
+      ? `<div class="notice"><strong>${t("prevUnpaidNotice")}</strong>
+          <div>${t("prevUnpaidHint")}</div>
+          <ul>${data.prevUnpaid.map(x => `<li>${esc(x.fullName)} — ${esc(x.remainingAzn)} ₼</li>`).join("")}</ul>
+        </div>`
+      : "";
+    shell(`${prevNotice}
+      <div class="toolbar">
+        <button class="btn" id="as">${t("assignSalary")}</button>
+        <label>${t("year")}</label>
+        <input id="pay-year" type="number" min="2000" max="2100" value="${state.payYear}">
+        <label>${t("month")}</label>
+        <select id="pay-month">${[1,2,3,4,5,6,7,8,9,10,11,12].map(n =>
+          `<option value="${n}" ${state.payMonth === n ? "selected" : ""}>${t("m" + n)}</option>`).join("")}</select>
+        <button class="btn ghost" id="pay-apply">${t("apply")}</button>
+      </div>
+      <p class="muted">${esc(state.payYear)} ${esc(monthName)} — ${t("payMonthHint")}</p>
       <div class="cards">
         <div class="card"><div class="k">${t("assigned")}</div><div class="v">${esc(data.totals.assignedAzn)} ₼</div></div>
         <div class="card"><div class="k">${t("cashPaid")}</div><div class="v ok">${esc(data.totals.cashAzn)} ₼</div></div>
         <div class="card"><div class="k">${t("advance")}</div><div class="v ok">${esc(data.totals.advanceAzn)} ₼</div></div>
         <div class="card"><div class="k">${t("productPaid")}</div><div class="v ok">${esc(data.totals.inKindAzn)} ₼</div></div>
         <div class="card"><div class="k">${t("deductions")}</div><div class="v bad">${esc(data.totals.deductionsAzn)} ₼</div></div>
+        <div class="card"><div class="k">${t("remaining")}</div><div class="v ${Number(data.totals.remainingAzn) > 0 ? "warn" : "ok"}">${esc(data.totals.remainingAzn)} ₼</div></div>
       </div>
       <div class="card table-card"><table><thead><tr>
         <th>${t("employees")}</th><th>${t("assigned")}</th><th>${t("advance")}</th><th>${t("deductions")}</th>
@@ -343,12 +370,16 @@
         <td>${r.hasAssignment
           ? `<div class="pay-actions">
                <button class="btn tiny" data-p="${r.employeeId}">${t("pay")}</button>
-               ${r.mode === "Monthly" ? `<button class="btn tiny" data-nm="${r.employeeId}">${t("payNewMonth")}</button>` : ""}
                <button class="btn ghost tiny" data-d="${r.employeeId}">${t("deduct")}</button>
              </div>`
           : `<span class="muted">${t("needSalaryFirst")}</span>`}</td>
       </tr>`).join("") || `<tr><td colspan="8" class="empty">${t("empty")}</td></tr>`}
       </tbody></table></div>`);
+    root.querySelector("#pay-apply").onclick = () => {
+      state.payYear = Number(root.querySelector("#pay-year").value) || state.payYear;
+      state.payMonth = Number(root.querySelector("#pay-month").value) || state.payMonth;
+      render();
+    };
     const empOpts = emps.map(e => `<option value="${e.id}">${esc(e.fullName)}</option>`).join("");
     const assignModal = (pre, after) => {
       const locked = pre?.employeeId;
@@ -416,26 +447,24 @@
       };
     };
     root.querySelector("#as").onclick = () => assignModal();
-    const payModal = async (id, pre, after, opts = {}) => {
+    const payModal = async (id, pre, after) => {
       let row = data.rows.find(r => r.employeeId == id);
       try {
-        const fresh = await api("/api/payroll?employeeId=" + id);
+        const fresh = await api(`/api/payroll?employeeId=${id}&year=${state.payYear}&month=${state.payMonth}`);
         if (fresh.rows?.[0]) row = fresh.rows[0];
       } catch { /* use table row */ }
       if (!row?.hasAssignment) { toast(t("needSalaryFirst"), true); return; }
-      const newMonth = !pre?.id && !!opts.newMonth && row.mode === "Monthly";
-      const remainQ = newMonth ? (Number(row.assignedQepik) || 0) : (Number(row.remainingQepik) || 0);
-      const remainAzn = newMonth ? row.assignedAzn : row.remainingAzn;
-      const remClass = remainQ > 0 ? "warn" : "ok";
-      const m = openModal(`<h3>${pre?.id ? t("edit") : (newMonth ? t("payNewMonth") : t("pay"))}</h3>
-        <p class="muted">${newMonth ? t("payNewMonthHint") : t("payRemainHint")}</p>
+      const defaultDate = pre?.paidAt || `${state.payYear}-${String(state.payMonth).padStart(2, "0")}-${String(Math.min(new Date().getDate(), 28)).padStart(2, "0")}`;
+      const m = openModal(`<h3>${pre?.id ? t("edit") : t("pay")}</h3>
+        <p class="muted">${t("payRemainHint")}</p>
+        <div class="notice" id="pay-prev" style="display:none"></div>
         <div class="pay-snap cards">
-          <div class="card"><div class="k">${t("assigned")}</div><div class="v">${esc(row.assignedAzn)} ₼</div></div>
-          <div class="card"><div class="k">${t("remaining")}</div><div class="v ${remClass}" id="pay-rem">${esc(remainAzn)} ₼</div></div>
+          <div class="card"><div class="k">${t("monthDue")}</div><div class="v" id="pay-asg">${esc(row.assignedAzn)} ₼</div></div>
+          <div class="card"><div class="k">${t("remaining")}</div><div class="v warn" id="pay-rem">${esc(row.remainingAzn)} ₼</div></div>
         </div>
         <button type="button" class="btn ghost" id="raise">${t("salaryRaise")}</button>
         <form id="pf" class="stack mt">
-          <label>${t("date")}</label><input name="paidAt" type="date" value="${esc(pre?.paidAt || today())}">
+          <label>${t("date")}</label><input name="paidAt" type="date" value="${esc(defaultDate)}">
           <label class="check-card"><input type="checkbox" name="isAdvance" ${pre?.isAdvance ? "checked" : ""}>
             <span>${t("isAdvance")}<small>${t("isAdvanceHint")}</small></span></label>
           <label>${t("cash")}</label><input name="cashAzn" type="number" step="0.01" value="${esc(pre?.cashAzn || "0")}">
@@ -448,21 +477,48 @@
           <label>${t("note")}</label><input name="note" value="${esc(pre?.note || "")}">
           <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
         </form>`);
+      let remainQ = Number(row.remainingQepik) || 0;
+      let dueYear = state.payYear;
+      let dueMonth = state.payMonth;
       const oldPay = pre?.id
         ? Money.fromAzn(pre.cashAzn) + Money.fromAzn(pre.inKindAzn)
         : 0;
+      const oldMonth = pre?.paidAt ? pre.paidAt.slice(0, 7) : "";
       const upd = () => {
         const cash = Money.fromAzn(m.querySelector("[name=cashAzn]").value);
         const kind = Money.lineTotal(m.querySelector("[name=productUnitAzn]").value, m.querySelector("[name=productQty]").value);
-        const left = remainQ + oldPay - cash - kind;
-        m.querySelector("#lt").textContent = `${t("total")}: ${Money.fmt(cash + kind)} · ${t("remaining")}: ${Money.fmt(left)}`;
+        const paidAt = m.querySelector("[name=paidAt]").value || "";
+        const addBack = pre?.id && paidAt.slice(0, 7) === oldMonth ? oldPay : 0;
+        const left = remainQ + addBack - cash - kind;
+        m.querySelector("#lt").textContent = `${t("total")}: ${Money.fmt(cash + kind)} · ${t("afterPayRemain")}: ${Money.fmt(left)}`;
         m.querySelector("#lt").classList.toggle("warn", left < 0);
         const remEl = m.querySelector("#pay-rem");
         remEl.textContent = Money.fmt(left).replace(" ₼", "") + " ₼";
         remEl.className = "v " + (left > 0 ? "warn" : "ok");
       };
+      const loadDue = async () => {
+        const at = m.querySelector("[name=paidAt]").value;
+        if (!at) return;
+        try {
+          const due = await api(`/api/payroll/due?employeeId=${id}&at=${at}`);
+          remainQ = Number(due.remainingQepik) || 0;
+          dueYear = due.year;
+          dueMonth = due.month;
+          m.querySelector("#pay-asg").textContent = due.assignedAzn + " ₼";
+          const prev = m.querySelector("#pay-prev");
+          if (Number(due.prevRemainingQepik) > 0) {
+            prev.style.display = "";
+            prev.innerHTML = `<strong>${t("prevUnpaidNotice")}</strong>${esc(due.prevYear)} ${t("m" + due.prevMonth)} — ${esc(due.prevRemainingAzn)} ₼. ${t("prevUnpaidHint")}`;
+          } else {
+            prev.style.display = "none";
+            prev.innerHTML = "";
+          }
+          upd();
+        } catch (err) { toast(err.message, true); }
+      };
       m.querySelectorAll("input").forEach(i => i.oninput = upd);
-      upd();
+      m.querySelector("[name=paidAt]").onchange = loadDue;
+      await loadDue();
       m.querySelector("#raise").onclick = () => {
         assignModal({
           employeeId: id,
@@ -476,9 +532,9 @@
           saved: async () => {
             if (after?.saved) await after.saved();
             else await render();
-            await payModal(id, pre, after, opts);
+            await payModal(id, pre, after);
           },
-          cancel: () => payModal(id, pre, after, opts)
+          cancel: () => payModal(id, pre, after)
         });
       };
       m.querySelector("#cx").onclick = () => { closeModal(); after?.cancel?.(); };
@@ -489,13 +545,16 @@
           employeeId: id, paidAt: fd.get("paidAt"), cashAzn: Money.parse(fd.get("cashAzn")),
           productName: fd.get("productName"), productQty: Money.parse(fd.get("productQty")),
           productUnitAzn: Money.parse(fd.get("productUnitAzn")), note: fd.get("note"),
-          isAdvance: m.querySelector("[name=isAdvance]")?.checked === true,
-          isNewMonth: newMonth
+          isAdvance: m.querySelector("[name=isAdvance]")?.checked === true
         });
         try {
-          if (pre?.id) await api("/api/payroll/payments/" + pre.id, { method: "PUT", body });
-          else await api("/api/payroll/pay", { method: "POST", body });
-          closeModal(); toast("OK");
+          const saved = pre?.id
+            ? await api("/api/payroll/payments/" + pre.id, { method: "PUT", body })
+            : await api("/api/payroll/pay", { method: "POST", body });
+          closeModal();
+          toast(`${t("afterPayRemain")}: ${saved.remainingAzn} ₼`);
+          state.payYear = dueYear;
+          state.payMonth = dueMonth;
           if (after?.saved) await after.saved();
           else render();
         } catch (err) { toast(err.message, true); }
@@ -527,7 +586,7 @@
     };
     const hist = async (id) => {
       let h;
-      try { h = await api("/api/payroll/" + id + "/history"); }
+      try { h = await api(`/api/payroll/${id}/history?year=${state.payYear}&month=${state.payMonth}`); }
       catch (err) { toast(err.message, true); return; }
       const empName = h.employee.fullName;
       const reopen = { saved: async () => { await render(); await hist(id); }, cancel: () => hist(id) };
@@ -616,7 +675,6 @@
       });
     };
     root.querySelectorAll("[data-p]").forEach(b => b.onclick = () => payModal(Number(b.dataset.p)));
-    root.querySelectorAll("[data-nm]").forEach(b => b.onclick = () => payModal(Number(b.dataset.nm), null, null, { newMonth: true }));
     root.querySelectorAll("[data-d]").forEach(b => b.onclick = () => dedModal(Number(b.dataset.d)));
     root.querySelectorAll("[data-h]").forEach(b => b.onclick = () => { hist(Number(b.dataset.h)).catch(err => toast(err.message, true)); });
   }
@@ -1062,18 +1120,60 @@
         remainingAzn: s.remainingAzn ?? aznStr(totalQ - dmgQ)
       };
     };
-    shell(`<div>
+    const isExciseBucket = state.whPartyId === "excise";
+    const viewStock = !state.whPartyId
+      ? []
+      : stock.filter(s => isExciseBucket ? (!s.partyId || s.category === "Excise") : s.partyId == state.whPartyId);
+    const ownerName = isExciseBucket
+      ? t("Excise")
+      : (parties.find(p => p.id == state.whPartyId)?.name || t("customer"));
+    const customerRows = [
+      ...parties.map(p => {
+        const items = stock.filter(s => s.partyId == p.id);
+        const qty = items.reduce((n, s) => n + Number(s.qty || 0), 0);
+        return { id: p.id, name: p.name, phone: p.phone, count: items.length, qty };
+      }),
+      ...(stock.some(s => !s.partyId || s.category === "Excise")
+        ? [{
+            id: "excise",
+            name: t("Excise"),
+            phone: "",
+            count: stock.filter(s => !s.partyId || s.category === "Excise").length,
+            qty: stock.filter(s => !s.partyId || s.category === "Excise").reduce((n, s) => n + Number(s.qty || 0), 0)
+          }]
+        : [])
+    ];
+    if (!state.whPartyId) {
+      shell(`<div>
         <div class="toolbar">
           <button class="btn ghost" id="go-parties">${t("createParty")}</button>
           <button class="btn" id="rc">${t("receipt")}</button>
         </div>
+        <p class="muted">${t("customerGoods")}</p>
+        <div class="card table-card"><table><thead><tr>
+          <th>${t("customer")}</th><th>${t("phone")}</th><th>${t("itemCount")}</th><th>${t("remaining")}</th>
+        </tr></thead><tbody>
+        ${customerRows.map(r => `<tr class="clickable" data-party="${r.id}">
+          <td>${esc(r.name)}</td><td>${esc(r.phone || t("none"))}</td>
+          <td>${esc(r.count)}</td><td>${esc(r.qty)}</td>
+        </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}
+        </tbody></table></div>
+      </div>`);
+    } else {
+    shell(`<div>
+        <div class="toolbar">
+          <button class="btn ghost" id="wh-back">${t("backToCustomers")}</button>
+          <button class="btn ghost" id="go-parties">${t("createParty")}</button>
+          <button class="btn" id="rc">${t("receipt")}</button>
+        </div>
+        <h3>${esc(ownerName)}</h3>
         <div class="card table-card"><table><thead><tr>
           <th>${t("kind")}</th><th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("manufacturer")}</th>
           <th>${t("qty")}</th><th class="dmg">${t("damage")}</th><th class="dmg">${t("damagePct")}</th><th>${t("remaining")}</th>
           <th>${t("unit")}</th><th>${t("total")}</th><th class="dmg">${t("damageAzn")}</th><th>${t("remainAzn")}</th>
           <th>${t("minQty")}</th><th class="col-act"></th>
         </tr></thead><tbody>
-        ${stock.map(s => {
+        ${viewStock.map(s => {
           const mny = moneyOf(s);
           return `<tr class="clickable ${s.low ? "bad" : ""}" data-id="${s.id}">
           <td>${esc(t(s.category))}</td><td>${esc(s.owner)}</td>
@@ -1096,6 +1196,7 @@
         }).join("") || `<tr><td colspan="14" class="empty">${t("empty")}</td></tr>`}
         </tbody></table></div>
     </div>`);
+    }
     const delStock = async (id) => {
       if (!await confirmDialog(t("askDeleteStock"))) return;
       try { await api("/api/warehouse/stock/" + id, { method: "DELETE" }); closeModal(); render(); }
@@ -1129,10 +1230,13 @@
       const m = openModal(`<h3>${row ? t("edit") : t("receipt")}</h3>
         <form id="rf" class="stack mt">
           <label>${t("kind")}</label>
-          <select name="category">${CATS.map(c => `<option value="${c}" ${row?.category === c ? "selected" : ""}>${t(c)}</option>`).join("")}</select>
+          <select name="category">${CATS.map(c => {
+            const sel = row?.category === c || (!row && state.whPartyId === "excise" && c === "Excise") || (!row && !state.whPartyId && c === "Box");
+            return `<option value="${c}" ${sel ? "selected" : ""}>${t(c)}</option>`;
+          }).join("")}</select>
           <div id="own">
             <label>${t("owner")}</label>
-            <select name="partyId">${parties.map(p => `<option value="${p.id}" ${row?.partyId == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+            <select name="partyId">${parties.map(p => `<option value="${p.id}" ${(row?.partyId || state.whPartyId) == p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
           </div>
           <div class="grid2">
             <div><label>${t("manufacturer")}</label><input name="manufacturer" value="${esc(row?.manufacturer || "")}"></div>
@@ -1226,12 +1330,21 @@
       m.querySelector("#ed").onclick = () => { closeModal(); openStock(s); };
       m.querySelector("#del").onclick = () => delStock(s.id);
     };
+    if (!state.whPartyId) {
+      root.querySelectorAll("tr[data-party]").forEach(tr => {
+        tr.onclick = () => { state.whPartyId = tr.dataset.party; render(); };
+      });
+      root.querySelector("#go-parties").onclick = () => { state.page = "parties"; render(); };
+      root.querySelector("#rc").onclick = () => openStock(null);
+      return;
+    }
+    root.querySelector("#wh-back").onclick = () => { state.whPartyId = null; render(); };
     root.querySelectorAll("tr[data-id]").forEach(tr => {
-      tr.onclick = () => showStock(stock.find(x => x.id == tr.dataset.id));
+      tr.onclick = () => showStock(viewStock.find(x => x.id == tr.dataset.id));
     });
     root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
-    root.querySelectorAll("[data-hist]").forEach(b => b.onclick = () => showHistory(stock.find(x => x.id == b.dataset.hist)));
-    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openStock(stock.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-hist]").forEach(b => b.onclick = () => showHistory(viewStock.find(x => x.id == b.dataset.hist)));
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openStock(viewStock.find(x => x.id == b.dataset.ed)));
     root.querySelectorAll("[data-del]").forEach(b => b.onclick = () => delStock(b.dataset.del));
     root.querySelector("#go-parties").onclick = () => { state.page = "parties"; render(); };
     root.querySelector("#rc").onclick = () => openStock(null);
@@ -1386,17 +1499,38 @@
     const [parties, rows, openOrders] = await Promise.all([
       api("/api/parties"), api("/api/finished"), api("/api/production?open=true")
     ]);
-    shell(`<div class="toolbar"><button class="btn" id="add">${t("receiveFinished")}</button></div>
-      <div class="card table-card"><table><thead><tr>
-        <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th>
-      </tr></thead>
-      <tbody>${rows.map(r => `<tr>
-        <td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td>
-        <td class="col-act">
-          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
-          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
-        </td>
-      </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    const viewRows = state.finPartyId ? rows.filter(r => r.partyId == state.finPartyId) : [];
+    const ownerName = parties.find(p => p.id == state.finPartyId)?.name || t("customer");
+    if (!state.finPartyId) {
+      shell(`<div class="toolbar"><button class="btn" id="add">${t("receiveFinished")}</button></div>
+        <p class="muted">${t("customerProducts")}</p>
+        <div class="card table-card"><table><thead><tr>
+          <th>${t("customer")}</th><th>${t("itemCount")}</th><th>${t("qty")}</th>
+        </tr></thead>
+        <tbody>${parties.map(p => {
+          const items = rows.filter(r => r.partyId == p.id);
+          const qty = items.reduce((n, r) => n + Number(r.qty || 0), 0);
+          return `<tr class="clickable" data-party="${p.id}">
+            <td>${esc(p.name)}</td><td>${esc(items.length)}</td><td>${esc(qty)}</td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="3" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    } else {
+      shell(`<div class="toolbar">
+          <button class="btn ghost" id="fin-back">${t("backToCustomers")}</button>
+          <button class="btn" id="add">${t("receiveFinished")}</button>
+        </div>
+        <h3>${esc(ownerName)}</h3>
+        <div class="card table-card"><table><thead><tr>
+          <th>${t("owner")}</th><th>${t("itemName")}</th><th>${t("qty")}</th><th class="col-act"></th>
+        </tr></thead>
+        <tbody>${viewRows.map(r => `<tr>
+          <td>${esc(r.owner)}</td><td>${esc(r.name)}</td><td>${esc(r.qty)}</td>
+          <td class="col-act">
+            <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+            <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+          </td>
+        </tr>`).join("") || `<tr><td colspan="4" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    }
     const openFin = async (row) => {
       if (row) {
         const m = openModal(`<h3>${t("edit")}</h3><form id="ff" class="stack mt">
@@ -1472,10 +1606,157 @@
       };
     };
     root.querySelector("#add").onclick = () => openFin(null);
-    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openFin(rows.find(x => x.id == b.dataset.ed)));
+    if (!state.finPartyId) {
+      root.querySelectorAll("tr[data-party]").forEach(tr => {
+        tr.onclick = () => { state.finPartyId = tr.dataset.party; render(); };
+      });
+      return;
+    }
+    root.querySelector("#fin-back").onclick = () => { state.finPartyId = null; render(); };
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openFin(viewRows.find(x => x.id == b.dataset.ed)));
     root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
       if (!await confirmDialog(t("askDeleteFinished"))) return;
       try { await api("/api/finished/" + b.dataset.del, { method: "DELETE" }); render(); }
+      catch (err) { toast(err.message, true); }
+    });
+  }
+
+  async function pagePayables() {
+    if (!state.payablesYear) {
+      const now = new Date();
+      state.payablesYear = now.getFullYear();
+      state.payablesMonth = now.getMonth() + 1;
+    }
+    const data = await api(`/api/payables?year=${state.payablesYear}&month=${state.payablesMonth}`);
+    const rows = data.rows || [];
+    shell(`<div class="toolbar">
+        <button class="btn" id="add">${t("addPayable")}</button>
+        <label>${t("year")}</label>
+        <input id="pb-year" type="number" min="2000" max="2100" value="${state.payablesYear}">
+        <label>${t("month")}</label>
+        <select id="pb-month">${[1,2,3,4,5,6,7,8,9,10,11,12].map(n =>
+          `<option value="${n}" ${state.payablesMonth === n ? "selected" : ""}>${t("m" + n)}</option>`).join("")}</select>
+        <button class="btn ghost" id="pb-apply">${t("apply")}</button>
+      </div>
+      <p class="muted">${t("payableHint")}</p>
+      <div class="cards">
+        <div class="card"><div class="k">${t("total")}</div><div class="v">${esc(data.totals?.totalAzn || "0.00")} ₼</div></div>
+        <div class="card"><div class="k">${t("cashHand")}</div><div class="v ok">${esc(data.totals?.cashAzn || "0.00")} ₼</div></div>
+        <div class="card"><div class="k">${t("bankPay")}</div><div class="v ok">${esc(data.totals?.bankAzn || "0.00")} ₼</div></div>
+        <div class="card"><div class="k">${t("remaining")}</div><div class="v ${Number(data.totals?.remainingAzn) > 0 ? "warn" : "ok"}">${esc(data.totals?.remainingAzn || "0.00")} ₼</div></div>
+      </div>
+      <div class="card table-card"><table><thead><tr>
+        <th>${t("date")}</th><th>${t("supplier")}</th><th>${t("kind")}</th><th>${t("itemName")}</th>
+        <th>${t("qty")}</th><th>${t("unit")}</th><th>${t("total")}</th>
+        <th>${t("cashHand")}</th><th>${t("bankPay")}</th><th>${t("remaining")}</th><th></th><th class="col-act"></th>
+      </tr></thead>
+      <tbody>${rows.map(r => `<tr class="clickable" data-id="${r.id}">
+        <td>${esc(r.paidAt)}</td><td>${esc(r.supplierName)}</td><td>${esc(t(r.category))}</td>
+        <td>${esc(r.productName)}</td><td>${esc(r.qty)}</td>
+        <td class="money">${esc(r.unitPriceAzn)}</td><td class="money">${esc(r.totalAzn)}</td>
+        <td class="money">${esc(r.cashAzn)}</td><td class="money">${esc(r.bankAzn)}</td>
+        <td class="money ${Number(r.remainingAzn) > 0 ? "warn" : "ok"}">${esc(r.remainingAzn)}</td>
+        <td>${r.receiptPath ? `<a href="${esc(r.receiptPath)}" target="_blank">IMG</a>` : t("none")}</td>
+        <td class="col-act">
+          <button class="btn ghost tiny" data-ed="${r.id}">${t("edit")}</button>
+          <button class="btn danger tiny" data-del="${r.id}">${t("delete")}</button>
+        </td>
+      </tr>`).join("") || `<tr><td colspan="12" class="empty">${t("empty")}</td></tr>`}</tbody></table></div>`);
+    root.querySelector("#pb-apply").onclick = () => {
+      state.payablesYear = Number(root.querySelector("#pb-year").value) || state.payablesYear;
+      state.payablesMonth = Number(root.querySelector("#pb-month").value) || state.payablesMonth;
+      render();
+    };
+    const openPay = (row) => {
+      const m = openModal(`<h3>${row ? t("edit") : t("addPayable")}</h3>
+        <form id="pbf" class="stack mt">
+          <div class="grid2">
+            <div><label>${t("date")}</label><input name="paidAt" type="date" required value="${esc(row?.paidAt || today())}"></div>
+            <div><label>${t("supplier")}</label><input name="supplierName" required value="${esc(row?.supplierName || "")}"></div>
+            <div><label>${t("kind")}</label>
+              <select name="category">${CATS.map(c => `<option value="${c}" ${row?.category === c ? "selected" : ""}>${t(c)}</option>`).join("")}</select>
+            </div>
+            <div><label>${t("itemName")}</label><input name="productName" required value="${esc(row?.productName || "")}"></div>
+            <div><label>${t("qty")}</label><input name="qty" type="number" step="0.0001" required value="${esc(row?.qty ?? 1)}"></div>
+            <div><label>${t("unit")}</label><input name="unitPriceAzn" type="number" step="0.01" value="${esc(row?.unitPriceAzn || "0")}"></div>
+            <div><label>${t("cashHand")}</label><input name="cashAzn" type="number" step="0.01" value="${esc(row?.cashAzn || "0")}"></div>
+            <div><label>${t("bankPay")}</label><input name="bankAzn" type="number" step="0.01" value="${esc(row?.bankAzn || "0")}"></div>
+          </div>
+          <div class="live-total" id="lt">${t("total")}: 0.00 ₼ · ${t("remaining")}: 0.00 ₼</div>
+          ${row?.receiptPath ? `<p class="muted"><a href="${esc(row.receiptPath)}" target="_blank">${t("currentReceipt")}</a></p>` : ""}
+          <label>${t("receiptPhoto")}</label><input name="receipt" type="file" accept="image/*">
+          <label>${t("note")}</label><input name="note" value="${esc(row?.note || "")}">
+          <div class="row"><button class="btn">${t("save")}</button>${cancelBtn()}</div>
+        </form>`);
+      const upd = () => {
+        const total = Money.lineTotal(m.querySelector("[name=unitPriceAzn]").value, m.querySelector("[name=qty]").value);
+        const paid = Money.fromAzn(m.querySelector("[name=cashAzn]").value) + Money.fromAzn(m.querySelector("[name=bankAzn]").value);
+        const left = total - paid;
+        const el = m.querySelector("#lt");
+        el.textContent = `${t("total")}: ${Money.fmt(total)} · ${t("paid")}: ${Money.fmt(paid)} · ${t("remaining")}: ${Money.fmt(left)}`;
+        el.classList.toggle("warn", left > 0);
+      };
+      m.querySelectorAll("input").forEach(i => i.oninput = upd);
+      upd();
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#pbf").onsubmit = async e => {
+        e.preventDefault();
+        try {
+          const fd = new FormData(e.target);
+          const saved = row
+            ? await api("/api/payables/" + row.id, { method: "PUT", body: fd })
+            : await api("/api/payables", { method: "POST", body: fd });
+          closeModal();
+          toast(`${t("remaining")}: ${saved.remainingAzn} ₼`);
+          const d = new Date(saved.paidAt);
+          if (!Number.isNaN(d.getTime())) {
+            state.payablesYear = d.getFullYear();
+            state.payablesMonth = d.getMonth() + 1;
+          }
+          render();
+        } catch (err) { toast(err.message, true); }
+      };
+    };
+    const showPay = (r) => {
+      if (!r) return;
+      const v = x => (x !== null && x !== undefined && x !== "") ? esc(x) : t("none");
+      const m = openModal(`<h3>${esc(r.productName || t("payables"))}</h3>
+        <div class="kv mt">
+          <div><span>${t("date")}</span><b>${v(r.paidAt)}</b></div>
+          <div><span>${t("supplier")}</span><b>${v(r.supplierName)}</b></div>
+          <div><span>${t("kind")}</span><b>${v(t(r.category))}</b></div>
+          <div><span>${t("itemName")}</span><b>${v(r.productName)}</b></div>
+          <div><span>${t("qty")}</span><b>${v(r.qty)}</b></div>
+          <div><span>${t("unit")}</span><b>${v(r.unitPriceAzn)} ₼</b></div>
+          <div><span>${t("total")}</span><b>${v(r.totalAzn)} ₼</b></div>
+          <div><span>${t("cashHand")}</span><b>${v(r.cashAzn)} ₼</b></div>
+          <div><span>${t("bankPay")}</span><b>${v(r.bankAzn)} ₼</b></div>
+          <div><span>${t("remaining")}</span><b>${v(r.remainingAzn)} ₼</b></div>
+          <div><span>${t("note")}</span><b>${v(r.note)}</b></div>
+        </div>
+        ${r.receiptPath ? `<div class="deal-imgs mt"><div><span class="muted">${t("receiptPhoto")}</span><a href="${esc(r.receiptPath)}" target="_blank"><img class="deal-img" src="${esc(r.receiptPath)}" alt=""></a></div></div>` : ""}
+        <div class="row mt">
+          <button class="btn" id="ed">${t("edit")}</button>
+          <button class="btn danger" id="del">${t("delete")}</button>
+          <button class="btn ghost" id="cx">${t("close")}</button>
+        </div>`, true);
+      m.querySelector("#cx").onclick = closeModal;
+      m.querySelector("#ed").onclick = () => { closeModal(); openPay(r); };
+      m.querySelector("#del").onclick = async () => {
+        if (!await confirmDialog(t("askDeletePayable"))) return;
+        try { await api("/api/payables/" + r.id, { method: "DELETE" }); closeModal(); render(); }
+        catch (err) { toast(err.message, true); }
+      };
+    };
+    root.querySelector("#add").onclick = () => openPay(null);
+    root.querySelectorAll("tr[data-id]").forEach(tr => {
+      tr.onclick = () => showPay(rows.find(x => x.id == tr.dataset.id));
+    });
+    root.querySelectorAll(".col-act").forEach(td => td.onclick = e => e.stopPropagation());
+    root.querySelectorAll("[data-ed]").forEach(b => b.onclick = () => openPay(rows.find(x => x.id == b.dataset.ed)));
+    root.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+      if (!await confirmDialog(t("askDeletePayable"))) return;
+      try { await api("/api/payables/" + b.dataset.del, { method: "DELETE" }); render(); }
       catch (err) { toast(err.message, true); }
     });
   }
@@ -1910,7 +2191,7 @@
       if (state.screen === "factory") return factoryView();
       const pages = {
         dash: pageDash, employees: pageEmployees, payroll: pagePayroll, staff: pageStaff,
-        expenses: pageExpenses, customers: pageCustomers, parties: pageParties, warehouse: pageWarehouse,
+        expenses: pageExpenses, customers: pageCustomers, payables: pagePayables, parties: pageParties, warehouse: pageWarehouse,
         production: pageProduction, finished: pageFinished, returns: pageReturns,
         factoryDebt: pageFactoryDebt, sales: pageSales, stats: pageStats,
         users: pageUsers, factories: pageFactories
